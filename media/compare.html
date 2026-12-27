@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="
+        default-src 'none';
+        style-src {{CSP_SOURCE}};
+        script-src 'nonce-{{NONCE}}';">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JSON Compare</title>
+    <link rel="stylesheet" href="{{STYLE_URI}}">
+</head>
+<body data-files="{{FILES}}">
+    <div class="toolbar">
+        <div id="names" class="names"></div>
+        <button id="swap" class="icon" title="Swap sides" aria-label="Swap sides" data-icon="swap"></button>
+        <span id="count" class="count" aria-live="polite"></span>
+        <button id="prev" class="icon" title="Previous difference (Shift+F7)" aria-label="Previous difference" data-icon="up"></button>
+        <button id="next" class="icon" title="Next difference (F7)" aria-label="Next difference" data-icon="down"></button>
+    </div>
+    <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+    <div id="tree" class="tree" role="tree" tabindex="0" aria-label="Differences">
+        <div id="rows" class="rows"></div>
+    </div>
+    <div id="summary" class="path summary" aria-live="polite"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

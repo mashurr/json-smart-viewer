@@ -32,7 +32,8 @@
     "onLanguage:json",
     "onLanguage:jsonc",
     "onLanguage:jsonl",
-    "onWebviewPanel:jsonSmartViewer"
+    "onWebviewPanel:jsonSmartViewer",
+    "onWebviewPanel:jsonSmartCompare"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -48,6 +49,22 @@
       {
         "command": "json-smart-viewer.showSelection",
         "title": "Open Selection in JSON Smart View"
+      },
+      {
+        "command": "json-smart-viewer.compareSelected",
+        "title": "Compare in JSON Smart View"
+      },
+      {
+        "command": "json-smart-viewer.compareWith",
+        "title": "JSON Smart View: Compare with…"
+      },
+      {
+        "command": "json-smart-viewer.compareDiff",
+        "title": "Compare in JSON Smart View",
+        "icon": {
+          "light": "media/compare-light.svg",
+          "dark": "media/compare-dark.svg"
+        }
       }
     ],
     "menus": {
@@ -56,6 +73,11 @@
           "when": "resourceLangId =~ /^(json|jsonc|jsonl)$/ || resourceExtname =~ /^\\.(jsonl|ndjson)$/",
           "command": "json-smart-viewer.show",
           "group": "navigation"
+        },
+        {
+          "when": "isInDiffEditor && resourceExtname =~ /^\\.(json|jsonc|jsonl|ndjson)$/",
+          "command": "json-smart-viewer.compareDiff",
+          "group": "navigation"
         }
       ],
       "explorer/context": [
@@ -63,6 +85,11 @@
           "when": "resourceExtname =~ /^\\.(json|jsonc|jsonl|ndjson)$/",
           "command": "json-smart-viewer.show",
           "group": "navigation"
+        },
+        {
+          "when": "listDoubleSelection && resourceExtname =~ /^\\.(json|jsonc|jsonl|ndjson)$/",
+          "command": "json-smart-viewer.compareSelected",
+          "group": "3_compare"
         }
       ],
       "editor/context": [
@@ -76,6 +103,14 @@
         {
           "command": "json-smart-viewer.showSelection",
           "when": "editorHasSelection"
+        },
+        {
+          "command": "json-smart-viewer.compareSelected",
+          "when": "false"
+        },
+        {
+          "command": "json-smart-viewer.compareDiff",
+          "when": "isInDiffEditor"
         }
       ]
     }

@@ -257,6 +257,21 @@ button.icon[aria-pressed="true"] {
 .acts button { display: flex; border: 0; border-radius: 3px; padding: 1px 2px; background: transparent; color: inherit; cursor: pointer; }
 .acts button:hover { background: var(--vscode-toolbar-hoverBackground); }
 
+/* Comparison */
+.names { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.names span { color: var(--vscode-descriptionForeground); }
+.summary { color: var(--vscode-descriptionForeground); font-family: var(--vscode-font-family, sans-serif); font-size: var(--vscode-font-size, 13px); overflow: hidden; text-overflow: ellipsis; }
+.status { white-space: pre-line; }
+.status.same { flex: 1; padding: 24px 12px; text-align: center; }
+.mark { flex: none; width: 1ch; font-weight: 700; }
+.diff-changed > .mark { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.diff-added > .mark { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.diff-removed > .mark { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.diff-moved > .mark { color: var(--vscode-charts-blue); }
+.row.diff-added:not(.active), .row .new { background: var(--vscode-diffEditor-insertedTextBackground); outline: 1px dashed var(--vscode-diffEditor-insertedTextBorder, transparent); outline-offset: -1px; }
+.row.diff-removed:not(.active), .row .old { background: var(--vscode-diffEditor-removedTextBackground); outline: 1px dashed var(--vscode-diffEditor-removedTextBorder, transparent); outline-offset: -1px; }
+.row .old, .row .new { padding: 0 3px; border-radius: 2px; }
+
 /* The input over a value being edited; it covers what's left of the row */
 .edit { position: absolute; z-index: 1; background: var(--vscode-editor-background); }
 .edit input {

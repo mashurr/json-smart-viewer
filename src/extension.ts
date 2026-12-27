@@ -1,10 +1,12 @@
 import * as vscode from 'vscode';
+import { registerCompare } from './compareCommands';
 import { VIEW_TYPE, ViewerPanel } from './panel';
 
 const LANGUAGES = new Set(['json', 'jsonc', 'jsonl']);
 const EXTENSIONS = /\.(json|jsonc|jsonl|ndjson)$/i;
 
 export function activate(context: vscode.ExtensionContext) {
+    registerCompare(context);
     context.subscriptions.push(
         vscode.commands.registerCommand('json-smart-viewer.show', (clicked?: unknown) => {
             // Menus pass the file; the command palette uses the active editor tab

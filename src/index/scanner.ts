@@ -22,6 +22,8 @@ export interface IndexData {
     children: Int32Array;
     /** JSON Lines: the messages of error nodes, in document order */
     errors: string[];
+    /** Two hashes per node, when comparing (see compare.ts) and the index was built in a worker */
+    prints?: { a: Int32Array; b: Int32Array };
 }
 
 export interface ScanError {

@@ -1,7 +1,7 @@
 // Virtual tree: only rows on screen exist in the DOM, and children are fetched
 // from the extension a page at a time when their parent is opened.
 
-import { Kind, PAGE, Page, PathStep, Row, ViewMessage, groupSize } from '../src/protocol';
+import { Change, Kind, PAGE, Page, PathStep, Row, ViewMessage, groupSize } from '../src/protocol';
 import { icon } from './icons';
 import { closeMenu } from './menu';
 import { EditPlace } from './edit';
@@ -43,12 +43,21 @@ const itemKey = (item: Item | undefined) => item?.t === 'group' ? item.id : item
 const parentPointer = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')));
 
 type Item =
-    /** `leads`: a filtered row with matches inside it; it opens to those only */
-    | { t: 'node'; row: Row; pointer: string; depth: number; pos: number; setSize: number; leads?: boolean }
+    /** `at`: a filtered row's place in the filter; `leads`: it has matches inside, and opens to those only */
+    | { t: 'node'; row: Row; pointer: string; depth: number; pos: number; setSize: number; at?: number; leads?: boolean }
     /** A filtered row that isn't loaded yet: row `at` of the filter */
     | { t: 'filtered'; id: number; at: number; depth: number; leads: boolean }
     | { t: 'group'; parent: Row; pointer: string; id: string; start: number; end: number; depth: number; pos: number; setSize: number }
     | { t: 'loading'; depth: number };
+
+/** How rows of a comparison are marked */
+const MARKS: Partial<Record<Change, { text: string; title: string }>> = {
+    [Change.Changed]: { text: '~', title: 'Changed' },
+    [Change.Added]: { text: '+', title: 'Added' },
+    [Change.Removed]: { text: '−', title: 'Removed' },
+    // With a variation selector, so it isn't drawn as an emoji
+    [Change.Moved]: { text: '↕\ufe0e', title: 'Moved' },
+};
 
 type Task =
     | { t: 'emit'; item: Item }
@@ -237,14 +246,29 @@ export class Tree {
             if (ids[mid] < id) { lo = mid + 1; } else { hi = mid; }
         }
         if (ids[lo] !== id) { return false; }
+        this.showAt(lo);
+        return true;
+    }
+
+    /** Makes row `at` of the filter active, opening what's closed around it */
+    showAt(at: number) {
+        const { ids, depths } = this.filter!;
         if (this.closed.size) {
-            for (let at = lo - 1, depth = depths[lo]; at >= 0 && depth > 0; at--) {
-                if (depths[at] < depth) { depth = depths[at]; this.closed.delete(ids[at]); }
+            for (let i = at - 1, depth = depths[at]; i >= 0 && depth > 0; i--) {
+                if (depths[i] < depth) { depth = depths[i]; this.closed.delete(ids[i]); }
             }
             this.refresh();
         }
-        this.activate(this.items.findIndex(item => (item.t === 'filtered' && item.id === id) || (item.t === 'node' && item.leads !== undefined && item.row.id === id)));
-        return true;
+        this.activate(this.items.findIndex(item => (item.t === 'filtered' || item.t === 'node') && item.at === at));
+    }
+
+    /** The active row's place in the filter, or that of the filtered row it's inside */
+    get activeAt(): number {
+        for (let i = this.active; i >= 0; i = this.parents[i] ?? -1) {
+            const item = this.items[i];
+            if ((item?.t === 'filtered' || item?.t === 'node') && item.at !== undefined) { return item.at; }
+        }
+        return -1;
     }
 
     /** Search matches to highlight, by node id */
@@ -395,7 +419,7 @@ export class Tree {
     private flattenFilter({ ids, depths }: { ids: Int32Array; depths: Int32Array }, out: Item[]) {
         for (let at = 0; at < ids.length;) {
             const id = ids[at], depth = depths[at], row = this.filteredRows.get(id), leads = this.leads(at);
-            out.push(row ? { t: 'node', row, pointer: filteredPointer(id), depth, pos: 0, setSize: 0, leads } : { t: 'filtered', id, at, depth, leads });
+            out.push(row ? { t: 'node', row, pointer: filteredPointer(id), depth, pos: 0, setSize: 0, at, leads } : { t: 'filtered', id, at, depth, leads });
             // A match with no matches inside opens like any other row
             if (row && !leads && this.expanded.has(filteredPointer(id))) { this.walk(this.inside(row, filteredPointer(id), depth + 1), out); }
             at++;
@@ -526,7 +550,7 @@ export class Tree {
         const item = this.items[index];
         if (item.t !== 'filtered') { return item; }
         const row = this.filteredRows.get(item.id);
-        if (row) { return this.items[index] = { t: 'node', row, pointer: filteredPointer(item.id), depth: item.depth, pos: 0, setSize: 0, leads: item.leads }; }
+        if (row) { return this.items[index] = { t: 'node', row, pointer: filteredPointer(item.id), depth: item.depth, pos: 0, setSize: 0, at: item.at, leads: item.leads }; }
         const start = Math.floor(item.at / PAGE) * PAGE;
         if (!this.filteredAsked.has(start)) {
             this.filteredAsked.add(start);
@@ -657,11 +681,27 @@ export class Tree {
         } else {
             twist.classList.add('leaf');
         }
+        const mark = row.change && MARKS[row.change];
+        if (mark) {
+            const sign = span('mark', mark.text);
+            sign.title = mark.title;
+            sign.setAttribute('aria-label', mark.title);
+            el.classList.add(`diff-${mark.title.toLowerCase()}`);
+            el.append(sign);
+        }
         if (row.key !== undefined) {
             el.append(span('key', keyText(row.key)), span('punct', ':'));
         }
-        const value = open === false && row.preview ? previewElement(row) : valueElement(row);
+        if (row.was) {
+            const was = valueElement(row.was);
+            was.classList.add('old');
+            el.append(was, span('punct', '→'));
+        }
+        // Beside its old value, an object or array is a count: two previews wouldn't fit
+        const value = open === false && row.preview && !row.was ? previewElement(row) : valueElement(row);
+        if (row.was) { value.classList.add('new'); }
         el.append(value, ...decorate(value, row, row.key));
+        if (row.note) { el.append(span('hint', row.note)); }
         if (isJsonString(row) && this.decoded.get(row.id) !== null) {
             const inner = this.decoded.get(row.id);
             el.append(span('badge', inner ? `JSON ${inner.kind === Kind.Array ? `[ ${inner.size!.toLocaleString()} ]` : `{ ${inner.size!.toLocaleString()} }`}` : 'JSON'));
@@ -884,7 +924,7 @@ function count(row: Pick<Row, 'kind' | 'size'>): string {
     return `${n.toLocaleString()} ${row.kind === Kind.Array ? 'item' : 'key'}${n === 1 ? '' : 's'}`;
 }
 
-export function valueElement(row: Pick<Row, 'kind' | 'text' | 'truncated' | 'size'>): HTMLElement {
+export function valueElement(row: Pick<Row, 'kind' | 'text' | 'truncated' | 'size' | 'cutBefore'>): HTMLElement {
     switch (row.kind) {
         case Kind.Object:
         case Kind.Array: {
@@ -893,7 +933,7 @@ export function valueElement(row: Pick<Row, 'kind' | 'text' | 'truncated' | 'siz
             return span('meta', arr ? `[ ${count(row)} ]` : `{ ${count(row)} }`);
         }
         case Kind.String:
-            return span('value str', JSON.stringify(row.text ?? '').slice(0, row.truncated ? -1 : undefined) + (row.truncated ? '…"' : ''));
+            return span('value str', (row.cutBefore ? '"…' : '"') + JSON.stringify(row.text ?? '').slice(1, -1) + (row.truncated ? '…"' : '"'));
         case Kind.Number:
             return span('value num', (row.text ?? '') + (row.truncated ? '…' : ''));
         case Kind.Error:
