@@ -1,8 +1,10 @@
-// Finds keys and values containing a query, in slices, so a search over hundreds of
-// megabytes never blocks the extension host and a newer query can cancel it.
+// Finds keys and values containing a query, and values at a path like orders[*].total, in slices,
+// so a search over hundreds of megabytes never blocks the extension host and a newer query can cancel it.
 
 import { Kind } from './protocol';
 import { JsonIndex, stringEnd } from './index/query';
+import { Step, matchPath, parsePath } from './paths';
+import { rawPattern } from './pattern';
 
 /** Most matches kept; the count stops there too */
 export const MAX_MATCHES = 100_000;
@@ -11,40 +13,11 @@ const SLICE_CHARS = 2 << 20;
 const SLICE_MS = 8;
 
 export interface SearchBatch {
-    /** Node ids of new matches, in document order */
+    /** Node ids of new matches: those at the path first, then those with the text, each in document order */
     ids: number[];
     total: number;
     capped: boolean;
     done: boolean;
-}
-
-// Short escapes JSON allows besides \uXXXX
-const SHORT_ESCAPES: Record<string, string> = { '"': '\\"', '\\': '\\\\', '/': '\\/', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t' };
-const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-const unicodeEscape = (c: string) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0');
-
-/**
- * A case-insensitive regular expression for the query as it may appear in raw JSON text.
- * Each character may be written as itself or as a JSON escape (\" \/ \n … or \uXXXX in any case),
- * so a file that escapes non-ASCII characters still matches.
- */
-export function queryPattern(query: string): RegExp {
-    let source = '';
-    // Code units, not code points: a surrogate pair may be written as two \u escapes
-    for (let i = 0; i < query.length; i++) {
-        const c = query[i];
-        const forms = new Set<string>();
-        for (const v of new Set([c, c.toLowerCase(), c.toUpperCase()])) {
-            if (v.length !== 1) { continue; }
-            const code = v.charCodeAt(0);
-            if (code >= 0x20 && v !== '"' && v !== '\\') { forms.add(reEscape(v)); }
-            // Escapes are matched as literal text (a backslash and letters), so they're regex-escaped too
-            if (SHORT_ESCAPES[v]) { forms.add(reEscape(SHORT_ESCAPES[v])); }
-            if (code > 0x7e || code < 0x20 || SHORT_ESCAPES[v]) { forms.add(reEscape(unicodeEscape(v))); }
-        }
-        source += forms.size === 1 ? [...forms][0] : `(?:${[...forms].join('|')})`;
-    }
-    return new RegExp(source, 'gi');
 }
 
 export class Searcher {
@@ -56,12 +29,22 @@ export class Searcher {
     async search(ix: JsonIndex, query: string, onBatch: (b: SearchBatch) => void): Promise<void> {
         const run = ++this.run;
         const text = ix.text;
-        const pattern = queryPattern(query);
+        const pattern = new RegExp(rawPattern(query), 'gi');
         let total = 0, last = -1, pending: number[] = [];
         const flush = (done: boolean, capped: boolean) => {
             onBatch({ ids: pending, total, capped, done });
             pending = [];
         };
+        const steps = parsePath(query);
+        const atPath = steps && await this.atPath(ix, steps, run);
+        if (run !== this.run) { return; }
+        if (atPath?.size) {
+            pending = [...atPath];
+            total = atPath.size;
+            const capped = total >= MAX_MATCHES;
+            flush(capped, capped);
+            if (capped) { return; }
+        }
         let sliceStart = 0;
         while (sliceStart < text.length) {
             const began = Date.now();
@@ -75,7 +58,7 @@ export class Searcher {
                     const at = sliceStart + m.index;
                     if (at >= sliceEnd) { break; }
                     const id = matchNode(ix, at, at + m[0].length);
-                    if (id >= 0 && id !== last) {
+                    if (id >= 0 && id !== last && !atPath?.has(id)) {
                         last = id;
                         pending.push(id);
                         if (++total >= MAX_MATCHES) { flush(true, true); return; }
@@ -89,6 +72,18 @@ export class Searcher {
             if (run !== this.run) { return; }
         }
         flush(true, false);
+    }
+
+    private async atPath(ix: JsonIndex, steps: Step[], run: number): Promise<Set<number>> {
+        const walk = matchPath(ix, steps, MAX_MATCHES);
+        for (;;) {
+            const began = Date.now();
+            let r = walk.next();
+            while (!r.done && Date.now() - began < SLICE_MS) { r = walk.next(); }
+            if (r.done) { return new Set(r.value); }
+            await new Promise(resolve => setImmediate(resolve));
+            if (run !== this.run) { return new Set(); }
+        }
     }
 }
 
