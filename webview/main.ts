@@ -4,7 +4,7 @@ import { openMenu } from './menu';
 import { SearchBox } from './search';
 import { TableView } from './table';
 import { GraphState, GraphView } from './graph';
-import { Tree, TreeState } from './tree';
+import { PathPart, Tree, TreeState } from './tree';
 
 interface ViewState extends TreeState {
     /** The file on show, for the extension to open again after VS Code restarts; empty for selected text */
@@ -46,7 +46,34 @@ function viewState(): ViewState {
 const tree = new Tree(treeEl, document.getElementById('rows')!, m => vscode.postMessage(m), saveState, {
     copy: (version, id, what) => vscode.postMessage({ type: 'copy', version, id, what }),
     menu: (x, y, version, id) => rowMenu(x, y, version, id),
+    path: parts => showPath(parts),
 });
+
+// The path of the active row; each part goes to that row
+const pathBar = document.getElementById('path')!, pathParts = document.getElementById('path-parts')!, pathCopy = document.getElementById('path-copy')!;
+pathCopy.addEventListener('click', () => tree.copyActive('path'));
+// The outermost and innermost parts shown of a very deep path
+const PATH_START = 2, PATH_END = 6;
+function showPath(parts: PathPart[]) {
+    const cut = parts.length > PATH_START + PATH_END + 1 ? parts.length - PATH_START - PATH_END : 0;
+    const shown = cut ? [...parts.slice(0, PATH_START), undefined, ...parts.slice(-PATH_END)] : parts;
+    pathCopy.hidden = !parts.length;
+    pathParts.replaceChildren(...shown.map(part => {
+        if (!part) {
+            const gap = document.createElement('span');
+            gap.textContent = '…';
+            gap.title = `${cut.toLocaleString()} more levels`;
+            return gap;
+        }
+        const b = document.createElement('button');
+        b.textContent = part.text;
+        b.addEventListener('click', () => tree.goTo(part.index));
+        return b;
+    }));
+    pathParts.lastElementChild?.setAttribute('aria-current', 'true');
+    // The end of the path is the part that matters when it doesn't fit
+    pathParts.scrollLeft = pathParts.scrollWidth;
+}
 
 /** The menu for a row in the tree or the table */
 function rowMenu(x: number, y: number, version: number, id: number) {
@@ -87,7 +114,7 @@ const graph = new GraphView(graphEl, m => vscode.postMessage(m), {
     onStateChange: saveState,
 });
 function showViews() {
-    treeEl.hidden = view !== 'tree' || !loaded;
+    treeEl.hidden = pathBar.hidden = view !== 'tree' || !loaded;
     tableEl.hidden = tableBar.hidden = view !== 'table' || !loaded;
     graphEl.hidden = view !== 'graph' || !loaded;
     document.getElementById('tree-tools')!.hidden = onlyMatches.hidden = view !== 'tree';
@@ -179,7 +206,7 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
             showStatus(`Reading file… ${Math.floor((m.loaded / m.total) * 100)}%`);
             break;
         case 'invalid':
-            treeEl.hidden = tableEl.hidden = tableBar.hidden = graphEl.hidden = true;
+            treeEl.hidden = pathBar.hidden = tableEl.hidden = tableBar.hidden = graphEl.hidden = true;
             showStatus(m.line ? `Line ${m.line}, column ${m.column}: ${m.message}` : m.message, 'error');
             break;
         case 'editing':

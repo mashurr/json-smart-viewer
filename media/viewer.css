@@ -144,6 +144,18 @@ button.icon[aria-pressed="true"] {
 .preview { flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
 .preview .value { opacity: 0.85; font-weight: normal; }
 
+/* The active row's path, below the tree */
+.path {
+    display: flex; flex: none; align-items: center; gap: 4px; height: 26px; padding: 0 8px;
+    border-top: 1px solid var(--vscode-panel-border, var(--vscode-editorGroup-border, transparent)); color: var(--vscode-breadcrumb-foreground, var(--vscode-descriptionForeground));
+}
+.path-parts { display: flex; flex: 1; min-width: 0; align-items: center; overflow-x: auto; scrollbar-width: none; white-space: pre; }
+.path-parts > * + *::before { content: '›'; display: inline-block; margin-right: 6px; opacity: 0.6; }
+.path-parts > * { flex: none; max-width: 24em; overflow: hidden; text-overflow: ellipsis; padding: 1px 3px; }
+.path-parts button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 0.92em; cursor: pointer; }
+.path-parts button:hover, .path-parts [aria-current] { color: var(--vscode-breadcrumb-focusForeground, var(--vscode-foreground)); }
+.path-parts button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
 /* View switcher */
 .views { display: inline-flex; border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); border-radius: 2px; overflow: hidden; }
 .views button { border: 0; padding: 2px 10px; background: transparent; color: var(--vscode-foreground); font: inherit; cursor: pointer; }

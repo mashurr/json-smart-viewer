@@ -50,11 +50,16 @@ type Task =
 
 export interface TreeState { expanded: string[]; scrollTop: number; active: number }
 
+/** One part of the active row's path, for the path bar */
+export interface PathPart { text: string; index: number }
+
 export type CopyWhat = 'path' | 'pointer' | 'value';
 export interface TreeActions {
     copy(version: number, id: number, what: CopyWhat): void;
     /** Opens the row menu at a point (right-click or the keyboard) */
     menu(x: number, y: number, version: number, id: number): void;
+    /** The active row or its path changed */
+    path(parts: PathPart[]): void;
 }
 
 export class Tree {
@@ -498,6 +503,7 @@ export class Tree {
         }
         this.canvas.replaceChildren(frag);
         this.scroller.setAttribute('aria-activedescendant', `row-${this.active}`);
+        this.reportPath();
     }
 
     /** The item at an index; a filtered row is filled in once its page is here, and asked for until then */
@@ -512,6 +518,45 @@ export class Tree {
             this.send({ type: 'filteredRows', version: this.version, start, count: PAGE });
         }
         return item;
+    }
+
+    /** Indexes of a row's parents, outermost first */
+    private around(index: number): number[] {
+        const out: number[] = [];
+        for (let i = this.parents[index] ?? -1; i >= 0; i = this.parents[i]) { out.push(i); }
+        return out.reverse();
+    }
+
+    private shownPath = '';
+    private reportPath() {
+        const parts: PathPart[] = [];
+        for (const index of this.items.length ? [...this.around(this.active), this.active] : []) {
+            const item = this.loaded(index);
+            // Groups of 100 aren't part of a path
+            if (item.t === 'node' && item.row.key !== undefined) { parts.push({ text: keyText(item.row.key), index }); }
+            else if (item.t === 'filtered') { parts.push({ text: '…', index }); }
+        }
+        const key = JSON.stringify(parts);
+        if (key === this.shownPath) { return; }
+        this.shownPath = key;
+        this.actions.path(parts);
+    }
+
+    copyActive(what: CopyWhat) {
+        // For a group of 100, the list it belongs to
+        for (let i = this.active; i >= 0; i = this.parents[i] ?? -1) {
+            const item = this.items[i];
+            if (item?.t === 'node') { this.actions.copy(this.version, item.row.id, what); return; }
+        }
+    }
+
+    /** Goes to a row by its index, e.g. from the path bar */
+    goTo(index: number) {
+        this.active = index;
+        this.ensureVisible(index);
+        this.paint();
+        this.onStateChange();
+        this.scroller.focus({ preventScroll: true });
     }
 
     private renderItem(item: Item, index: number): HTMLElement {
