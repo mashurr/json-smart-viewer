@@ -4,6 +4,7 @@
 import { Kind, PAGE, Page, PathStep, Row, ViewMessage, groupSize } from '../src/protocol';
 import { icon } from './icons';
 import { closeMenu } from './menu';
+import { EditPlace } from './edit';
 import { decorate } from './previews';
 
 export const ROW_HEIGHT = 22;
@@ -34,6 +35,8 @@ const isFiltered = (id: string) => id.startsWith(FILTERED) || id.startsWith('\u0
 export { groupSize };
 
 const isContainer = (r: Row) => r.kind === Kind.Object || r.kind === Kind.Array;
+/** Values that can be edited in place */
+export const isValue = (kind: Kind) => kind !== Kind.Object && kind !== Kind.Array && kind !== Kind.Error;
 const isJsonString = (r: Row) => r.kind === Kind.String && !!r.json;
 const signature = (r: Row) => `${r.kind}|${r.text ?? ''}|${r.truncated ? 1 : 0}|${r.size ?? ''}`;
 const itemKey = (item: Item | undefined) => item?.t === 'group' ? item.id : item?.t === 'node' ? item.pointer : undefined;
@@ -60,7 +63,9 @@ export type CopyWhat = 'path' | 'pointer' | 'value';
 export interface TreeActions {
     copy(version: number, id: number, what: CopyWhat): void;
     /** Opens the row menu at a point (right-click or the keyboard) */
-    menu(x: number, y: number, version: number, id: number): void;
+    menu(x: number, y: number, version: number, id: number, value?: number): void;
+    /** Edits a value in place */
+    edit(version: number, id: number): void;
     /** The active row or its path changed */
     path(parts: PathPart[]): void;
 }
@@ -96,7 +101,7 @@ export class Tree {
             e.preventDefault();
             this.active = Number(rowEl!.dataset.i);
             this.paint();
-            this.actions.menu(e.clientX, e.clientY, this.version, item.row.id);
+            this.actions.menu(e.clientX, e.clientY, this.version, item.row.id, isValue(item.row.kind) ? item.row.id : undefined);
         });
         scroller.addEventListener('scroll', () => this.schedulePaint());
         // The user taking over scrolling ends any restore after a rebuild
@@ -577,6 +582,23 @@ export class Tree {
         this.actions.path(parts);
     }
 
+    /** Whether the file can be changed from here */
+    editable = false;
+
+    /** Where a value is drawn, scrolled into view */
+    placeOf(id: number): EditPlace | undefined {
+        const index = this.items.findIndex(item => item.t === 'node' && item.row.id === id), s = this.scroller;
+        if (index < 0) { return undefined; }
+        this.active = index;
+        this.ensureVisible(index);
+        s.scrollLeft = 0;
+        this.paint();
+        const value = this.canvas.querySelector(`#row-${index} > .value`)?.getBoundingClientRect();
+        if (!value) { return undefined; }
+        const left = value.left - s.getBoundingClientRect().left;
+        return { parent: s, left, top: index * ROW_HEIGHT, height: ROW_HEIGHT, room: s.clientWidth - left - 8 };
+    }
+
     copyActive(what: CopyWhat) {
         // For a group of 100, the list it belongs to
         for (let i = this.active; i >= 0; i = this.parents[i] ?? -1) {
@@ -647,7 +669,8 @@ export class Tree {
         // Shown on hover and on the active row
         const acts = document.createElement('span');
         acts.className = 'acts';
-        for (const [what, label, name] of [['path', 'Copy path', 'path'], ['value', 'Copy value', 'copy']] as const) {
+        for (const [what, label, name] of [['edit', 'Edit value (F2)', 'edit'], ['path', 'Copy path', 'path'], ['value', 'Copy value', 'copy']] as const) {
+            if (what === 'edit' && !(this.editable && isValue(row.kind))) { continue; }
             const b = document.createElement('button');
             b.dataset.act = what;
             b.tabIndex = -1;
@@ -745,14 +768,19 @@ export class Tree {
         if (!rowEl) { return; }
         const i = Number(rowEl.dataset.i);
         if (rowEl.closest('.pinned')) { this.goTo(i); return; }
-        const act = (e.target as HTMLElement).closest<HTMLElement>('button[data-act]')?.dataset.act as CopyWhat | undefined;
+        const act = (e.target as HTMLElement).closest<HTMLElement>('button[data-act]')?.dataset.act as CopyWhat | 'edit' | undefined;
         const clicked = this.items[i];
         if (act && clicked?.t === 'node') {
-            this.actions.copy(this.version, clicked.row.id, act);
+            if (act === 'edit') { this.actions.edit(this.version, clicked.row.id); } else { this.actions.copy(this.version, clicked.row.id, act); }
             return;
         }
         this.active = i;
         this.scroller.focus({ preventScroll: true });
+        // The second click of a double-click. (There's no dblclick event: the first one redraws the row.)
+        if (e.detail === 2 && clicked?.t === 'node' && isValue(clicked.row.kind)) {
+            this.actions.edit(this.version, clicked.row.id);
+            return;
+        }
         this.select(i);
         if (this.isOpen(this.items[i]) !== undefined) { this.toggle(i); } else { this.paint(); this.onStateChange(); }
     }
@@ -770,7 +798,7 @@ export class Tree {
         if (item?.t === 'node' && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
             e.preventDefault();
             const r = this.scroller.querySelector<HTMLElement>(`#row-${this.active}`)?.getBoundingClientRect();
-            this.actions.menu(r ? r.left + 24 : 0, r ? r.bottom : 0, this.version, item.row.id);
+            this.actions.menu(r ? r.left + 24 : 0, r ? r.bottom : 0, this.version, item.row.id, isValue(item.row.kind) ? item.row.id : undefined);
             return;
         }
         let next = this.active;
@@ -792,6 +820,9 @@ export class Tree {
                 break;
             case 'Enter':
                 this.select(this.active);
+                break;
+            case 'F2':
+                if (item?.t === 'node' && isValue(item.row.kind)) { this.actions.edit(this.version, item.row.id); }
                 break;
             case ' ':
                 this.toggle(this.active);

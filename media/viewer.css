@@ -75,7 +75,11 @@ button.icon[aria-pressed="true"] {
     font-family: var(--vscode-font-family, sans-serif);
     font-size: var(--vscode-font-size, 13px);
 }
-.status.note { font-style: italic; }
+/* Comes and goes while typing in the editor, so it floats rather than move the rows */
+.status.note {
+    position: fixed; right: 12px; bottom: 36px; z-index: 3; padding: 3px 10px; border-radius: 4px; font-style: italic; pointer-events: none;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); border: 1px solid var(--vscode-editorWidget-border, transparent);
+}
 .status.error {
     color: var(--vscode-errorForeground);
     background: var(--vscode-inputValidation-errorBackground);
@@ -252,6 +256,20 @@ button.icon[aria-pressed="true"] {
 .row:hover .acts, .row.active .acts { display: inline-flex; }
 .acts button { display: flex; border: 0; border-radius: 3px; padding: 1px 2px; background: transparent; color: inherit; cursor: pointer; }
 .acts button:hover { background: var(--vscode-toolbar-hoverBackground); }
+
+/* The input over a value being edited; it covers what's left of the row */
+.edit { position: absolute; z-index: 1; background: var(--vscode-editor-background); }
+.edit input {
+    display: block; padding: 0 4px; margin-left: -5px; border-radius: 2px; outline: 0; font: inherit;
+    background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-focusBorder);
+}
+.edit.invalid input { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); }
+.edit-error {
+    position: absolute; left: -5px; top: 100%; z-index: 1; width: max-content; max-width: min(100%, 420px); padding: 2px 8px; white-space: normal;
+    font-family: var(--vscode-font-family, sans-serif); font-size: var(--vscode-font-size, 13px);
+    background: var(--vscode-inputValidation-errorBackground, var(--vscode-editorWidget-background)); color: var(--vscode-inputValidation-errorForeground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); border-radius: 2px;
+}
 
 .menu {
     position: fixed;
