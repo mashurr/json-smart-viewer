@@ -75,7 +75,11 @@ button.icon[aria-pressed="true"] {
     font-family: var(--vscode-font-family, sans-serif);
     font-size: var(--vscode-font-size, 13px);
 }
-.status.note { font-style: italic; }
+/* Comes and goes while typing in the editor, so it floats rather than move the rows */
+.status.note {
+    position: fixed; right: 12px; bottom: 36px; z-index: 3; padding: 3px 10px; border-radius: 4px; font-style: italic; pointer-events: none;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); border: 1px solid var(--vscode-editorWidget-border, transparent);
+}
 .status.error {
     color: var(--vscode-errorForeground);
     background: var(--vscode-inputValidation-errorBackground);
