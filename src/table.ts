@@ -45,7 +45,9 @@ export async function findTables(ix: JsonIndex, isCurrent: () => boolean): Promi
     const count = ix.data.count;
     let began = Date.now();
     for (let id = 0; id < count; id++) {
-        if (ix.data.size[id] > 1 || (id === 0 && ix.data.size[id] > 0)) {
+        const n = ix.data.size[id];
+        // Objects with a single entry are left out: they're nearly always wrappers, not tables
+        if (n > 1 || (n === 1 && (id === 0 || ix.data.kind[id] === Kind.Array))) {
             const shape = tableShape(ix, id);
             if (shape) { found.push({ id, shape }); }
         }
