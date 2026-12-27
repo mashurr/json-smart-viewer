@@ -54,7 +54,7 @@ body {
 button.icon {
     border: 0;
     border-radius: 3px;
-    padding: 1px 6px;
+    padding: 3px;
     background: transparent;
     color: var(--vscode-icon-foreground, inherit);
     font: inherit;
@@ -67,7 +67,7 @@ button.icon[aria-pressed="true"] {
     color: var(--vscode-inputOption-activeForeground);
     outline: 1px solid var(--vscode-inputOption-activeBorder, transparent);
 }
-.funnel { display: inline-block; width: 11px; height: 10px; background: currentColor; clip-path: polygon(0 0, 100% 0, 62% 50%, 62% 100%, 38% 82%, 38% 50%); }
+.icon-svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
 
 .status {
     padding: 6px 12px;
@@ -138,7 +138,11 @@ button.icon[aria-pressed="true"] {
 .views { display: inline-flex; border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); border-radius: 2px; overflow: hidden; }
 .views button { border: 0; padding: 2px 10px; background: transparent; color: var(--vscode-foreground); font: inherit; cursor: pointer; }
 .views button + button { border-left: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); }
-.views button[aria-selected="true"] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.views button[aria-selected="true"] {
+    background: var(--vscode-button-background); color: var(--vscode-button-foreground);
+    /* High contrast themes mark things with borders instead of backgrounds */
+    outline: 1px solid var(--vscode-contrastActiveBorder, transparent); outline-offset: -2px;
+}
 .views button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 
 /* Table */
@@ -200,26 +204,21 @@ button.icon[aria-pressed="true"] {
 .card-row .arrow { margin-left: auto; color: var(--vscode-descriptionForeground); }
 .card-row:hover { background: var(--vscode-list-hoverBackground); }
 .card-row.active { background: var(--vscode-list-inactiveSelectionBackground); }
+.graph-controls .icon { padding: 1px 6px; }
 .graph-controls {
     position: absolute; right: 10px; bottom: 10px; z-index: 3; display: flex; gap: 2px; padding: 2px; border-radius: 4px;
     background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-editorWidget-border, transparent);
     font-family: var(--vscode-font-family, sans-serif);
 }
 
-/* Row actions, shown on hover and on the active row */
-.acts { margin-left: auto; display: none; gap: 2px; padding-left: 12px; font-family: var(--vscode-font-family, sans-serif); }
-.row:hover .acts, .row.active .acts { display: inline-flex; }
-.acts button {
-    border: 0;
-    border-radius: 3px;
-    padding: 0 6px;
-    background: transparent;
-    color: var(--vscode-descriptionForeground);
-    font: inherit;
-    font-size: 0.85em;
-    cursor: pointer;
+/* Row actions, shown on hover and on the active row; they stay in view when the row is wider than the panel */
+.acts {
+    position: sticky; right: 4px; margin-left: auto; display: none; gap: 1px; padding: 1px; border-radius: 4px;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); color: var(--vscode-icon-foreground, currentColor);
 }
-.acts button:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
+.row:hover .acts, .row.active .acts { display: inline-flex; }
+.acts button { display: flex; border: 0; border-radius: 3px; padding: 1px 2px; background: transparent; color: inherit; cursor: pointer; }
+.acts button:hover { background: var(--vscode-toolbar-hoverBackground); }
 
 .menu {
     position: fixed;
