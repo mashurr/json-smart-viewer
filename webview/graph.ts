@@ -5,7 +5,7 @@
 import { Kind, PAGE, Page, PathStep, Row, ViewMessage } from '../src/protocol';
 import { closeMenu } from './menu';
 import { decorate } from './previews';
-import { childPointer, groupId, groupSize, span, valueElement, keyText } from './tree';
+import { childPointer, groupId, groupSize, keyText, span, valueElement } from './tree';
 
 const CARD_WIDTH = 260;
 const COLUMN_GAP = 90;
