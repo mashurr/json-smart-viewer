@@ -31,7 +31,8 @@
   "activationEvents": [
     "onLanguage:json",
     "onLanguage:jsonc",
-    "onLanguage:jsonl"
+    "onLanguage:jsonl",
+    "onWebviewPanel:jsonSmartViewer"
   ],
   "main": "./out/extension.js",
   "contributes": {

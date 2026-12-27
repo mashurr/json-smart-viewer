@@ -85,7 +85,7 @@ export class Tree {
         scroller.addEventListener('scroll', () => this.schedulePaint());
         // The user taking over scrolling ends any restore after a rebuild
         for (const e of ['wheel', 'mousedown', 'keydown', 'touchstart']) {
-            scroller.addEventListener(e, () => { this.anchor = undefined; }, { passive: true });
+            scroller.addEventListener(e, () => { this.anchor = this.place = undefined; }, { passive: true });
         }
         scroller.addEventListener('click', e => this.click(e));
         scroller.addEventListener('keydown', e => this.key(e));
@@ -94,15 +94,16 @@ export class Tree {
     }
 
     get state(): TreeState {
-        return { expanded: [...this.expanded].filter(id => !isFiltered(id)), scrollTop: this.scroller.scrollTop, active: this.active };
+        const { scrollTop, active } = this.place ?? { scrollTop: this.scroller.scrollTop, active: this.active };
+        return { expanded: [...this.expanded].filter(id => !isFiltered(id)), scrollTop, active };
     }
 
     restore(s: TreeState) {
         this.expanded = new Set(s.expanded);
-        this.active = s.active;
-        this.pendingScroll = s.scrollTop;
+        this.place = { scrollTop: s.scrollTop, active: s.active };
     }
-    private pendingScroll: number | undefined;
+    /** Where the user was before the page reloaded, until the rows that takes are loaded */
+    private place: { scrollTop: number; active: number } | undefined;
 
     // Kept across a rebuild: the top row and its offset, the active row, and old values to spot changes
     private anchor: { key: string; offset: number; until: number } | undefined;
@@ -168,7 +169,7 @@ export class Tree {
         const held = this.heldDocument;
         if (!this.filtering || version !== (held?.version ?? this.version)) { return; }
         const active = this.items[this.active];
-        const keep = held || this.pendingScroll !== undefined;
+        const keep = held || this.place;
         this.dropFilter();
         this.filterDue = this.expanding = false;
         this.filter = { ids, depths };
@@ -177,7 +178,6 @@ export class Tree {
             this.load(held.version, held.root);
         }
         this.refresh();
-        this.restoreScroll();
         const pending = this.pendingMatch?.version === version ? this.pendingMatch.id : undefined;
         this.pendingMatch = undefined;
         if (pending !== undefined) { this.showFiltered(pending); return; }
@@ -241,7 +241,6 @@ export class Tree {
         }
         this.load(version, root);
         this.refresh();
-        this.restoreScroll();
     }
 
     private load(version: number, root: Row) {
@@ -255,13 +254,6 @@ export class Tree {
         }
         this.version = version;
         this.root = root;
-    }
-
-    private restoreScroll() {
-        if (this.pendingScroll === undefined) { return; }
-        this.scroller.scrollTop = this.pendingScroll;
-        this.pendingScroll = undefined;
-        this.paint();
     }
 
     /** Remembers where the user is, by path, before the rows are replaced by a new version */
@@ -325,6 +317,7 @@ export class Tree {
 
     /** Makes a row active and scrolls to it if it's out of view */
     private activate(index: number) {
+        this.place = undefined;
         this.active = index;
         const y = index * ROW_HEIGHT, s = this.scroller;
         if (y < s.scrollTop || y + ROW_HEIGHT > s.scrollTop + s.clientHeight) { s.scrollTop = y - s.clientHeight / 3; }
@@ -436,9 +429,14 @@ export class Tree {
         this.paint();
     }
 
-    /** After a rebuild: keep the same top row in view and the same row active, by path */
+    /** After the page reloads or the index is rebuilt: keep the same rows in view and the same row active */
     private restorePlace() {
         const loading = this.items.some(i => i.t === 'loading');
+        if (this.place) {
+            this.scroller.scrollTop = this.place.scrollTop;
+            this.active = this.place.active;
+            if (!loading) { this.place = undefined; }
+        }
         const anchor = this.anchor;
         if (anchor) {
             const index = this.items.findIndex(i => itemKey(i) === anchor.key);
@@ -564,6 +562,7 @@ export class Tree {
         } else {
             this.expanded.clear();
         }
+        this.place = undefined;
         this.scroller.scrollTop = 0;
         this.active = 0;
         this.refresh();

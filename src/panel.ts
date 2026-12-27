@@ -22,6 +22,8 @@ const PROBLEM_DELAY_MS = 1500;
 const CURSOR_MS = 100;
 // Files changed on disk are re-read after this long
 const DISK_CHANGE_MS = 500;
+// A file that's gone is looked for again this often, in case the watcher missed it coming back
+const MISSING_MS = 2000;
 // A selection event this soon after the viewer selected the same range is the viewer's own
 const OWN_SELECTION_MS = 1000;
 // Reveals open at most this many levels; deeper paths stop at that ancestor (row ids are
@@ -31,6 +33,8 @@ const MAX_REVEAL_DEPTH = 1000;
 const MAX_SELECT_CHARS = 10000;
 // Copying a value bigger than this asks first
 const CONFIRM_COPY_CHARS = 50_000_000;
+
+export const VIEW_TYPE = 'jsonSmartViewer';
 
 /** A viewer for one file, linked to its editor */
 export class ViewerPanel {
@@ -42,15 +46,30 @@ export class ViewerPanel {
             open.panel.reveal(undefined, true);
             return;
         }
-        ViewerPanel.panels.set(uri.toString(), new ViewerPanel(context, uri, document, sourceColumn));
+        ViewerPanel.panels.set(uri.toString(), new ViewerPanel(context, ViewerPanel.open(uri), uri, document, sourceColumn));
+    }
+
+    /** Fills a tab VS Code kept across a reload; `state` is what the page saved, including its file */
+    static restore(context: vscode.ExtensionContext, panel: vscode.WebviewPanel, state: unknown) {
+        const file = (state as { file?: unknown } | undefined)?.file;
+        // A viewer of selected text has no file to read it from again
+        const uri = typeof file === 'string' && file ? vscode.Uri.parse(file) : undefined;
+        if (!uri || ViewerPanel.panels.has(uri.toString())) { panel.dispose(); return; }
+        // If the file's own tab isn't back yet, the viewer reads the disk and links up when it opens
+        const document = vscode.workspace.textDocuments.find(d => d.uri.toString() === uri.toString());
+        ViewerPanel.panels.set(uri.toString(), new ViewerPanel(context, panel, uri, document, undefined));
+    }
+
+    private static open(uri: vscode.Uri, prefix = ''): vscode.WebviewPanel {
+        return vscode.window.createWebviewPanel(VIEW_TYPE, `JSON Smart View: ${prefix}${path.posix.basename(uri.path)}`,
+            { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
     }
 
     /** A viewer for selected text, e.g. JSON inside a log file; a fixed snapshot, not linked to later edits */
     static showSelection(context: vscode.ExtensionContext, document: vscode.TextDocument, base: number, text: string, sourceColumn: vscode.ViewColumn | undefined) {
-        new ViewerPanel(context, document.uri, undefined, sourceColumn, { text, base, document, version: document.version });
+        new ViewerPanel(context, ViewerPanel.open(document.uri, 'selection in '), document.uri, undefined, sourceColumn, { text, base, document, version: document.version });
     }
 
-    private readonly panel: vscode.WebviewPanel;
     private readonly fileName: string;
     private index: JsonIndex | undefined;
     /** Shown instead of the tree when there's no valid version to show */
@@ -90,6 +109,7 @@ export class ViewerPanel {
     /** `document` is absent for files VS Code doesn't share with extensions (over 50 MB) or that aren't open */
     private constructor(
         private readonly context: vscode.ExtensionContext,
+        private readonly panel: vscode.WebviewPanel,
         private readonly uri: vscode.Uri,
         private document: vscode.TextDocument | undefined,
         private readonly sourceColumn: vscode.ViewColumn | undefined,
@@ -97,10 +117,8 @@ export class ViewerPanel {
     ) {
         const roots = ['media', 'out'].map(d => vscode.Uri.file(path.join(context.extensionPath, d)));
         this.fileName = path.posix.basename(uri.path);
-        const title = snapshot ? `JSON Smart View: selection in ${this.fileName}` : `JSON Smart View: ${this.fileName}`;
-        this.panel = vscode.window.createWebviewPanel('jsonSmartViewer', title,
-            { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
-            { enableScripts: true, localResourceRoots: roots });
+        // Set here for restored tabs too: the extension's folder changes with every update
+        this.panel.webview.options = { enableScripts: true, localResourceRoots: roots };
         this.panel.webview.html = this.html();
         this.panel.webview.onDidReceiveMessage((m: ViewMessage) => this.receive(m), undefined, this.disposables);
         this.panel.onDidDispose(() => this.dispose(), undefined, this.disposables);
@@ -183,6 +201,7 @@ export class ViewerPanel {
             ({ text, version, bytes } = await this.readText());
         } catch (e) {
             this.fail(`Could not read the file: ${e instanceof Error ? e.message : String(e)}`, 0, 0);
+            if (e instanceof vscode.FileSystemError && e.code === 'FileNotFound') { this.scheduleRebuild(MISSING_MS); }
             return;
         }
         // Let other work run between decoding the file and handing it to the worker
@@ -594,6 +613,8 @@ export class ViewerPanel {
         return fs.readFileSync(path.join(this.context.extensionPath, 'media', 'index.html'), 'utf8')
             .replace(/{{NONCE}}/g, () => nonce)
             .replace('{{CSP_SOURCE}}', () => webview.cspSource)
+            // Encoded, so no file name can break out of the attribute
+            .replace('{{FILE}}', () => this.snapshot ? '' : encodeURIComponent(this.uri.toString()))
             .replace('{{STYLE_URI}}', () => uri('media', 'viewer.css'))
             .replace('{{SCRIPT_URI}}', () => uri('out', 'webview.js'));
     }
