@@ -527,7 +527,7 @@ export class Tree {
         if (row.key !== undefined) {
             el.append(span('key', typeof row.key === 'number' ? String(row.key) : JSON.stringify(row.key)), span('punct', ':'));
         }
-        const value = valueElement(row);
+        const value = open === false && row.preview ? previewElement(row) : valueElement(row);
         el.append(value, ...decorate(value, row, row.key));
         if (isJsonString(row) && this.decoded.get(row.id) !== null) {
             const inner = this.decoded.get(row.id);
@@ -701,11 +701,38 @@ export class Tree {
     }
 }
 
+/** Keys as they are, quoted only when that's needed to read them right (empty, spaces at the ends, escapes, or like an index) */
+export function keyText(key: string | number): string {
+    return typeof key === 'number' ? String(key) : key === '' || /^\d+$|^\s|\s$|["\\\u0000-\u001f]/.test(key) ? JSON.stringify(key) : key;
+}
+
 export function span(cls: string, text: string): HTMLSpanElement {
     const s = document.createElement('span');
     s.className = cls;
     s.textContent = text;
     return s;
+}
+
+/** A closed object or array as its first children, e.g. `{ id: 7, name: "Ada", … }` */
+function previewElement(row: Row): HTMLElement {
+    const el = span('preview', ''), arr = row.kind === Kind.Array, size = row.size!, preview = row.preview!;
+    el.title = count(row);
+    el.append(arr ? '[ ' : '{ ');
+    preview.forEach((child, i) => {
+        if (i) { el.append(', '); }
+        if (child.key !== undefined) { el.append(`${keyText(child.key)}: `); }
+        el.append(child.size ? (child.kind === Kind.Array ? '[…]' : '{…}') : valueElement(child));
+    });
+    el.append(size > preview.length ? ', … ' : ' ', arr ? ']' : '}');
+    // A long list's length matters more than its first few values
+    if (arr && size > preview.length) { el.append(`  ${count(row)}`); }
+    return el;
+}
+
+/** e.g. "3 keys" or "1 item" */
+function count(row: Pick<Row, 'kind' | 'size'>): string {
+    const n = row.size ?? 0;
+    return `${n.toLocaleString()} ${row.kind === Kind.Array ? 'item' : 'key'}${n === 1 ? '' : 's'}`;
 }
 
 export function valueElement(row: Pick<Row, 'kind' | 'text' | 'truncated' | 'size'>): HTMLElement {
@@ -714,7 +741,7 @@ export function valueElement(row: Pick<Row, 'kind' | 'text' | 'truncated' | 'siz
         case Kind.Array: {
             const arr = row.kind === Kind.Array, n = row.size ?? 0;
             if (!n) { return span('punct', arr ? '[]' : '{}'); }
-            return span('meta', arr ? `[ ${n.toLocaleString()} item${n === 1 ? '' : 's'} ]` : `{ ${n.toLocaleString()} key${n === 1 ? '' : 's'} }`);
+            return span('meta', arr ? `[ ${count(row)} ]` : `{ ${count(row)} }`);
         }
         case Kind.String:
             return span('value str', JSON.stringify(row.text ?? '').slice(0, row.truncated ? -1 : undefined) + (row.truncated ? '…"' : ''));

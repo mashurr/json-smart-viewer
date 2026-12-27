@@ -133,6 +133,9 @@ button.icon[aria-pressed="true"] {
     background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
 }
 .value { overflow: hidden; text-overflow: ellipsis; }
+/* Fills what's left of the row and never makes it wider */
+.preview { flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
+.preview .value { opacity: 0.85; font-weight: normal; }
 
 /* View switcher */
 .views { display: inline-flex; border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); border-radius: 2px; overflow: hidden; }
@@ -274,12 +277,12 @@ button.icon[aria-pressed="true"] {
 }
 
 /* Search matches, in the editor's find colors. High contrast themes use borders instead of backgrounds. */
-.row.match .key, .row.match .value, .card-row.match .key, .card-row.match .value, .td.match {
+.row.match > .key, .row.match > .value, .card-row.match > .key, .card-row.match > .value, .td.match {
     background: var(--vscode-editor-findMatchHighlightBackground);
     outline: 1px dotted var(--vscode-editor-findMatchHighlightBorder, transparent);
     outline-offset: -1px;
 }
-.row.current-match .key, .row.current-match .value, .card-row.current-match .key, .card-row.current-match .value, .td.current-match {
+.row.current-match > .key, .row.current-match > .value, .card-row.current-match > .key, .card-row.current-match > .value, .td.current-match {
     background: var(--vscode-editor-findMatchBackground);
     outline: 2px solid var(--vscode-editor-findMatchBorder, transparent);
     outline-offset: -2px;
