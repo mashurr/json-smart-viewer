@@ -45,6 +45,8 @@ export interface TableColumn {
     key?: string;
     /** 'key': the map key; 'value': a row that isn't an object */
     special?: 'key' | 'value';
+    /** Holds only numbers (and nulls), going by the first rows */
+    numeric?: boolean;
 }
 export type TableCell = Omit<Row, 'key'>;
 export interface TableRow {
