@@ -35,6 +35,8 @@ export class SearchBox {
             this.timer = window.setTimeout(() => this.setQuery(input.value), TYPING_MS);
         });
         input.addEventListener('keydown', e => {
+            // Selecting all and undoing are for this box; VS Code would do them in the file as well
+            if ((e.ctrlKey || e.metaKey) && ['a', 'z', 'y'].includes(e.key.toLowerCase())) { e.stopPropagation(); }
             if (e.key === 'Enter') {
                 e.preventDefault();
                 // Search right away if the query changed but the timer hasn't fired yet

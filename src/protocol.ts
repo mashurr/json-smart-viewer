@@ -85,7 +85,8 @@ export interface Page { id: number; start: number; rows: Row[] }
 
 export type HostMessage =
     | { type: 'progress'; loaded: number; total: number }
-    | { type: 'document'; version: number; fileName: string; root: Row }
+    /** `editable`: values can be changed from the viewer */
+    | { type: 'document'; version: number; fileName: string; root: Row; editable: boolean }
     | { type: 'invalid'; message: string; line: number; column: number }
     | { type: 'rows'; version: number; id: number; start: number; rows: Row[] }
     /** The document changed and a rebuild is waiting for typing to pause */
@@ -99,6 +100,10 @@ export type HostMessage =
     /** The tree reduced to the current matches and their parents: every row's node and depth, in document order */
     | { type: 'filtered'; version: number; query: string; ids: Int32Array; depths: Int32Array }
     | { type: 'filteredRows'; version: number; rows: Row[] }
+    /** A value to edit, as written in the file */
+    | { type: 'edit'; version: number; id: number; text: string }
+    /** Whether the edit was made, or why not */
+    | { type: 'editDone'; error?: string }
     /** A short confirmation to show, e.g. after copying */
     | { type: 'toast'; text: string }
     /** The JSON inside a string, opened: its root row, or why it couldn't be read */
@@ -126,6 +131,14 @@ export type ViewMessage =
     | { type: 'revealNode'; version: number; id: number }
     /** Copy a node's path, JSON Pointer or value to the clipboard */
     | { type: 'copy'; version: number; id: number; what: 'path' | 'pointer' | 'value' }
+    /** Edit this value: asks for its text */
+    | { type: 'edit'; version: number; id: number }
+    /** The new text for the value being edited */
+    | { type: 'setValue'; text: string }
+    /** Save the file, or undo or redo in it */
+    | { type: 'save' }
+    | { type: 'undo' }
+    | { type: 'redo' }
     /** Open a link from the file in the browser (http and https only) */
     | { type: 'openUrl'; url: string }
     /** Open the JSON inside a string */

@@ -10,6 +10,7 @@ import { isScanError } from './index/scanner';
 import { Searcher } from './search';
 import { Filter, buildFilter, filteredRows } from './filter';
 import { accessorPath, formatJson, jsonPointer } from './copy';
+import { EditTarget, nodeAt, problemWith, replaceInside } from './edit';
 import { SortJob, findTables, nodeByPointer, sortInWorker, sortKeys, tableColumns, tableInfo, tableRows, tableShape } from './table';
 
 // How often indexing progress is sent to the webview
@@ -25,12 +26,20 @@ const DISK_CHANGE_MS = 500;
 // A file that's gone is looked for again this often, in case the watcher missed it coming back
 const MISSING_MS = 2000;
 // A selection event this soon after the viewer selected the same range is the viewer's own
-const OWN_SELECTION_MS = 1000;
+const OWN_SELECTION_MS = 5000;
+// The cursor moving on its own this soon after the viewer changed a value isn't the user's doing
+const OWN_EDIT_MS = 1000;
 // Reveals open at most this many levels; deeper paths stop at that ancestor (row ids are
 // paths, so opening 100,000 levels would build billions of characters)
 const MAX_REVEAL_DEPTH = 1000;
+// Opening the file beside the viewer moves the viewer, so it waits to see whether a click becomes a double-click
+const DOUBLE_CLICK_MS = 300;
 // Clicking a value bigger than this selects only its start in the editor
 const MAX_SELECT_CHARS = 10000;
+// Longer values are edited in the file itself
+const MAX_EDIT_CHARS = 10_000;
+// VS Code doesn't let extensions open files bigger than this, so they can't change them either
+const MAX_DOCUMENT_BYTES = 50 * 1024 * 1024;
 // Copying a value bigger than this asks first
 const CONFIRM_COPY_CHARS = 50_000_000;
 
@@ -83,6 +92,7 @@ export class ViewerPanel {
     private lastBuildMs = 0;
     private rebuildTimer: NodeJS.Timeout | undefined;
     private cursorTimer: NodeJS.Timeout | undefined;
+    private openTimer: NodeJS.Timeout | undefined;
     private progress: HostMessage | undefined;
     private viewReady = false;
     private edits = new EditLog();
@@ -104,6 +114,16 @@ export class ViewerPanel {
     private filtering = false;
     private filter: Filter | undefined;
     private filterRun = 0;
+    /** The value being edited in the viewer */
+    private target: (EditTarget & { version: number; id: number }) | undefined;
+    /** True while the viewer itself changes the file, which then shows without waiting for a pause */
+    private ownEdit = false;
+    private ownEditAt = 0;
+    /** Edits, saves and undos from the viewer, one after the other */
+    private changes: Promise<void> = Promise.resolve();
+    /** Called once the index has caught up with the file */
+    private settled: (() => void)[] = [];
+    private editable = true;
     private readonly disposables: vscode.Disposable[] = [];
 
     /** `document` is absent for files VS Code doesn't share with extensions (over 50 MB) or that aren't open */
@@ -132,6 +152,10 @@ export class ViewerPanel {
             vscode.workspace.onDidCloseTextDocument(d => { if (d === this.document) { this.follow(undefined); } }),
             vscode.window.onDidChangeTextEditorSelection(e => {
                 if (e.textEditor.document !== this.document) { return; }
+                // The user is in the file now: a click still waiting to open it must not move their cursor
+                clearTimeout(this.openTimer);
+                // Changing a value moves the cursor behind it, which isn't the user going anywhere
+                if (e.kind === undefined && (this.ownEdit || Date.now() - this.ownEditAt < OWN_EDIT_MS)) { return; }
                 // Skip the selection the viewer itself just made; follow every other move (keys, mouse, Go to Symbol, Find…)
                 const own = this.ownSelection;
                 if (own && Date.now() - own.at < OWN_SELECTION_MS && e.selections.length === 1 && e.selections[0].isEqual(own.selection)) { return; }
@@ -162,10 +186,12 @@ export class ViewerPanel {
     }
 
     private edited(changes: readonly vscode.TextDocumentContentChangeEvent[]) {
+        clearTimeout(this.openTimer);
         this.edits.add(changes);
-        this.post({ type: 'editing' });
         this.build?.cancel();
         this.build = undefined;
+        if (this.ownEdit) { this.scheduleRebuild(0); return; }
+        this.post({ type: 'editing' });
         this.scheduleRebuild(Math.max(QUIET_MS, 2 * this.lastBuildMs));
     }
 
@@ -204,6 +230,7 @@ export class ViewerPanel {
             if (e instanceof vscode.FileSystemError && e.code === 'FileNotFound') { this.scheduleRebuild(MISSING_MS); }
             return;
         }
+        this.editable = !this.snapshot && (!bytes || bytes.length <= MAX_DOCUMENT_BYTES);
         // Let other work run between decoding the file and handing it to the worker
         if (bytes) { await new Promise(resolve => setImmediate(resolve)); }
         let lastProgress = 0;
@@ -246,10 +273,12 @@ export class ViewerPanel {
             this.post(this.documentMessage());
             // Matches are node ids, which change with every version
             if (this.query) { void this.runSearch(); }
+            this.settled.splice(0).forEach(done => done());
         }, (e: unknown) => this.fail(`Could not read the file: ${e instanceof Error ? e.message : String(e)}`, 0, 0));
     }
 
     private fail(message: string, line: number, column: number) {
+        this.settled.splice(0).forEach(done => done());
         if (!this.index) {
             // Nothing valid to show yet
             this.invalid = { type: 'invalid', message, line, column };
@@ -273,7 +302,7 @@ export class ViewerPanel {
 
     private documentMessage(): HostMessage {
         const ix = this.index!;
-        return { type: 'document', version: ix.version, fileName: this.fileName, root: ix.row(ix.root) };
+        return { type: 'document', version: ix.version, fileName: this.fileName, root: ix.row(ix.root), editable: this.editable };
     }
 
     private receive(m: ViewMessage) {
@@ -331,6 +360,24 @@ export class ViewerPanel {
                 this.post({ type: 'rows', version: ix!.version, id: m.id, start: m.start, rows });
                 break;
             }
+            case 'edit':
+                if (ix && m.version === ix.version && this.editable) { this.startEdit(ix, m.id); }
+                break;
+            case 'setValue': {
+                const { text } = m;
+                this.change(async () => {
+                    const error = await this.setValue(text);
+                    this.post({ type: 'editDone', error });
+                });
+                break;
+            }
+            case 'save':
+                this.change(async () => { await this.document?.save(); });
+                break;
+            case 'undo':
+            case 'redo':
+                this.change(() => this.undoInFile(m.type));
+                break;
             case 'openUrl': {
                 // Only web links; the page asks, the extension decides
                 let uri: vscode.Uri | undefined;
@@ -342,15 +389,28 @@ export class ViewerPanel {
                 if (ix && m.version === ix.version) { this.decode(ix, m.id); }
                 break;
             case 'select': {
-                if (!ix || m.version !== ix.version || !this.locate(m.id)) { return; }
-                // Inside decoded JSON, select the string it came from
-                const id = this.mainNode(m.id);
-                // The whole value when it's small; otherwise its start, so the editor never selects megabytes
-                const start = ix.hitStart(id), end = ix.end(id) - start <= MAX_SELECT_CHARS ? ix.end(id) : ix.start(id) + 1;
-                void this.selectInEditor(this.edits.forward(start, 'start'), this.edits.forward(end, 'end'));
+                clearTimeout(this.openTimer);
+                if (this.isVisible()) { this.select(m); } else { this.openTimer = setTimeout(() => this.select(m), DOUBLE_CLICK_MS); }
                 break;
             }
         }
+    }
+
+    /** Whether the file (or the file selected text came from) has an editor on screen */
+    private isVisible(): boolean {
+        const uri = this.uri.toString();
+        return vscode.window.visibleTextEditors.some(e => e.document.uri.toString() === uri) || vscode.window.tabGroups.all.some(g => g.activeTab?.input instanceof vscode.TabInputText && g.activeTab.input.uri.toString() === uri);
+    }
+
+    /** Selects a node's text in the file */
+    private select({ version, id: node }: { version: number; id: number }) {
+        const ix = this.index;
+        if (!ix || version !== ix.version || !this.locate(node)) { return; }
+        // Inside decoded JSON, select the string it came from
+        const id = this.mainNode(node);
+        // The whole value when it's small; otherwise its start, so the editor never selects megabytes
+        const start = ix.hitStart(id), end = ix.end(id) - start <= MAX_SELECT_CHARS ? ix.end(id) : ix.start(id) + 1;
+        void this.selectInEditor(this.edits.forward(start, 'start'), this.edits.forward(end, 'end'));
     }
 
     /** Selects a range of the current text in the file's editor, opening it beside the viewer if needed */
@@ -501,6 +561,75 @@ export class ViewerPanel {
         this.post({ type: 'toast', text: toast });
     }
 
+    /** Sends a value's text for editing, and remembers where it is */
+    private startEdit(ix: JsonIndex, id: number) {
+        clearTimeout(this.openTimer);
+        let at = this.locate(id);
+        if (!at || [Kind.Object, Kind.Array, Kind.Error].includes(at.ix.kind(at.local))) { return; }
+        const text = at.ix.text.slice(at.ix.start(at.local), at.ix.end(at.local));
+        if (text.length > MAX_EDIT_CHARS) {
+            this.post({ type: 'toast', text: 'This value is too long to edit here. Edit it in the file.' });
+            return;
+        }
+        const inside: EditTarget['inside'] = [];
+        while (at.owner !== undefined) {
+            inside.unshift({ start: at.ix.start(at.local), end: at.ix.end(at.local) });
+            at = this.locate(at.owner)!;
+        }
+        const main = at.local;
+        this.target = { version: ix.version, id: main, steps: ix.pathAt(ix.hitStart(main)).path, raw: ix.text.slice(ix.start(main), ix.end(main)), inside, text };
+        this.post({ type: 'edit', version: ix.version, id, text });
+    }
+
+    private change(run: () => Promise<void>) {
+        this.changes = this.changes.then(run).catch((e: unknown) => this.post({ type: 'toast', text: e instanceof Error ? e.message : String(e) }));
+    }
+
+    /** Replaces the value being edited; returns what's wrong if it can't */
+    private async setValue(typed: string): Promise<string | undefined> {
+        const target = this.target, text = typed.trim(), problem = problemWith(text);
+        if (problem || !target) { return problem; }
+        if (!this.document) {
+            // Opening it also links the viewer to it, which reads it again
+            try { await vscode.workspace.openTextDocument(this.uri); } catch (e) { return `The file can't be opened: ${e instanceof Error ? e.message : String(e)}`; }
+            await new Promise<void>(resolve => { this.settled.push(resolve); this.scheduleRebuild(0); });
+        }
+        const ix = this.index, document = this.document, moved = 'The value changed in the file. Press Esc and try again.';
+        if (!ix || !document) { return moved; }
+        const id = ix.version === target.version ? target.id : nodeAt(ix, target.steps);
+        if (id < 0) { return moved; }
+        const range = new vscode.Range(document.positionAt(this.edits.forward(ix.start(id), 'start')), document.positionAt(this.edits.forward(ix.end(id), 'end')));
+        // The one check that matters: what's about to be replaced is what was shown
+        if (document.getText(range) !== target.raw) { return moved; }
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(document.uri, range, replaceInside(target.raw, target.inside, text));
+        this.ownEdit = true;
+        try {
+            return await vscode.workspace.applyEdit(edit) ? undefined : "VS Code couldn't change the file. It may be read-only.";
+        } finally {
+            this.ownEdit = false;
+            this.ownEditAt = Date.now();
+        }
+    }
+
+    /** Undoes or redoes in the file's own editor, so its history and unsaved state stay right */
+    private async undoInFile(command: 'undo' | 'redo') {
+        const document = this.document;
+        if (!document) { return; }
+        const before = document.version;
+        this.ownEdit = true;
+        try {
+            // Newer versions of VS Code still count the file's editor as the active one here, and undo in it
+            if (vscode.window.activeTextEditor?.document === document) { await vscode.commands.executeCommand(command); }
+            if (document.version !== before) { return; }
+            // Otherwise its editor needs the focus for a moment
+            const visible = vscode.window.visibleTextEditors.find(e => e.document === document);
+            await vscode.window.showTextDocument(document, { viewColumn: visible?.viewColumn ?? this.otherColumn() });
+            await vscode.commands.executeCommand(command);
+            this.panel.reveal(undefined, false);
+        } finally { this.ownEdit = false; }
+    }
+
     private openTable(ix: JsonIndex, id: number | undefined, pointer: string | undefined) {
         const node = id !== undefined && id >= 0 && id < ix.data.count ? id : pointer !== undefined ? nodeByPointer(ix, pointer) : -1;
         const shape = node >= 0 ? tableShape(ix, node) : undefined;
@@ -627,6 +756,7 @@ export class ViewerPanel {
         clearTimeout(this.rebuildTimer);
         clearTimeout(this.problemTimer);
         clearTimeout(this.cursorTimer);
+        clearTimeout(this.openTimer);
         this.watcher?.dispose();
         this.disposables.forEach(d => d.dispose());
     }

@@ -4,7 +4,8 @@
 import { Kind, PAGE, TableColumn, TableInfo, TableRow, TableSort, ViewMessage } from '../src/protocol';
 import { closeMenu } from './menu';
 import { decorate, isTimeKey } from './previews';
-import { span, valueElement } from './tree';
+import { EditPlace } from './edit';
+import { isValue, span, valueElement } from './tree';
 
 const ROW_HEIGHT = 22;
 const HEADER_HEIGHT = 26;
@@ -17,7 +18,10 @@ const OVERSCAN_PX = 200;
 export interface TableActions {
     /** A row was chosen: select it in the editor */
     select(version: number, id: number): void;
-    menu(x: number, y: number, version: number, id: number): void;
+    /** `value`: the cell under the pointer, when it holds a value that can be edited */
+    menu(x: number, y: number, version: number, id: number, value?: number): void;
+    /** Edits a value in place */
+    edit(version: number, id: number): void;
     /** A nested value was clicked: show it in the tree */
     openInTree(version: number, id: number): void;
     onStateChange(): void;
@@ -59,7 +63,7 @@ export class TableView {
             const r = this.rowAt(e.target);
             if (!r) { return; }
             e.preventDefault();
-            this.actions.menu(e.clientX, e.clientY, this.version, r.row.id);
+            this.actions.menu(e.clientX, e.clientY, this.version, r.row.id, this.valueAt(e.target));
         });
         scroller.addEventListener('keydown', e => this.key(e));
         bar.select.addEventListener('change', () => this.send({ type: 'openTable', version: this.version, id: Number(bar.select.value) }));
@@ -269,6 +273,24 @@ export class TableView {
         return row && { r, row };
     }
 
+    /** The node of the value in a cell; the key column shows keys, not values */
+    private valueAt(target: EventTarget | null): number | undefined {
+        const hit = this.rowAt(target), column = Number((target as HTMLElement).closest<HTMLElement>('.td[data-col]')?.dataset.col ?? -1);
+        const cell = hit?.row.cells[column];
+        return cell && this.columns[column].special !== 'key' && isValue(cell.kind) ? cell.id : undefined;
+    }
+
+    /** Where a cell's value is drawn */
+    placeOf(id: number): EditPlace | undefined {
+        for (const el of this.canvas.querySelectorAll<HTMLElement>('.trow > .td[data-col]')) {
+            if (this.valueAt(el) !== id) { continue; }
+            const s = this.scroller, cell = el.getBoundingClientRect(), left = cell.left - s.getBoundingClientRect().left;
+            const top = HEADER_HEIGHT + Number(el.parentElement!.dataset.r) * ROW_HEIGHT;
+            return { parent: s, left: left + s.scrollLeft, top, height: ROW_HEIGHT, room: Math.max(cell.width, Math.min(cell.width * 2, s.clientWidth - left - 8)) };
+        }
+        return undefined;
+    }
+
     private click(e: MouseEvent) {
         const th = (e.target as HTMLElement).closest<HTMLElement>('.th[data-col]');
         if (th && !(e.target as HTMLElement).classList.contains('grip')) {
@@ -279,6 +301,12 @@ export class TableView {
         if (!hit) { return; }
         this.active = hit.r;
         this.scroller.focus({ preventScroll: true });
+        // The second click of a double-click. (There's no dblclick event: the first one redraws the row.)
+        const value = e.detail === 2 ? this.valueAt(e.target) : undefined;
+        if (value !== undefined) {
+            this.actions.edit(this.version, value);
+            return;
+        }
         const td = (e.target as HTMLElement).closest<HTMLElement>('.td.nested');
         const cell = td ? hit.row.cells[Number(td.dataset.col)] : null;
         if (cell) {

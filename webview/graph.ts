@@ -3,9 +3,10 @@
 // open as group cards. Only cards on screen are drawn, and nothing here recurses.
 
 import { Kind, PAGE, Page, PathStep, Row, ViewMessage } from '../src/protocol';
+import { EditPlace } from './edit';
 import { closeMenu } from './menu';
 import { decorate } from './previews';
-import { childPointer, groupId, groupSize, keyText, span, valueElement } from './tree';
+import { childPointer, groupId, groupSize, isValue, keyText, span, valueElement } from './tree';
 
 const CARD_WIDTH = 260;
 const COLUMN_GAP = 90;
@@ -53,7 +54,10 @@ export interface GraphState { open: string[]; limits: [string, number][]; x: num
 
 export interface GraphActions {
     select(version: number, id: number): void;
-    menu(x: number, y: number, version: number, id: number): void;
+    /** `value`: the row's node again, when it's a value that can be edited */
+    menu(x: number, y: number, version: number, id: number, value?: number): void;
+    /** Edits a value in place */
+    edit(version: number, id: number): void;
     onStateChange(): void;
 }
 
@@ -91,13 +95,14 @@ export class GraphView {
         this.controls();
         this.panAndZoom();
         viewport.addEventListener('contextmenu', e => {
-            const id = this.nodeAt(e.target);
+            const id = this.nodeAt(e.target), value = this.valueAt(e.target);
             if (id === undefined) { return; }
             e.preventDefault();
             this.active = id;
             this.paint();
-            this.actions.menu(e.clientX, e.clientY, this.version, id);
+            this.actions.menu(e.clientX, e.clientY, this.version, id, value);
         });
+        viewport.addEventListener('mousedown', e => { this.secondClick = e.detail === 2; });
         new ResizeObserver(() => this.schedulePaint()).observe(viewport);
     }
 
@@ -304,12 +309,33 @@ export class GraphView {
         return el;
     }
 
+    private valueAt(target: EventTarget | null): number | undefined {
+        const id = this.nodeAt(target);
+        return this.cards.some(c => c.entries.some(e => e.t === 'value' && e.row.id === id && isValue(e.row.kind))) ? id : undefined;
+    }
+
+    /** Where a value is drawn */
+    placeOf(id: number): EditPlace | undefined {
+        const value = this.layer.querySelector(`.card-row[data-id="${id}"] > .value`)?.getBoundingClientRect();
+        if (!value) { return undefined; }
+        const base = this.viewport.getBoundingClientRect(), left = value.left - base.left;
+        return { parent: this.viewport, left, top: value.top - base.top, height: Math.max(ROW, value.height), room: Math.max(0, this.viewport.clientWidth - left - 8) };
+    }
+
     private nodeAt(target: EventTarget | null): number | undefined {
         const r = (target as HTMLElement).closest<HTMLElement>('.card-row');
         return r?.dataset.id ? Number(r.dataset.id) : undefined;
     }
 
+    /** The press now ending is the second of a double-click. (There's no dblclick event: the first click redraws the card.) */
+    private secondClick = false;
+
     private rowClicked(target: HTMLElement) {
+        const value = this.secondClick ? this.valueAt(target) : undefined;
+        if (value !== undefined) {
+            this.actions.edit(this.version, value);
+            return;
+        }
         const r = target.closest<HTMLElement>('.card-row');
         if (!r) { return; }
         const card = this.cards.find(c => c.spec.id === r.dataset.card);

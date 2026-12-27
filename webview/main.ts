@@ -1,4 +1,5 @@
 import { HostMessage, TableSort, ViewMessage } from '../src/protocol';
+import { ValueInput } from './edit';
 import { IconName, icon } from './icons';
 import { openMenu } from './menu';
 import { SearchBox } from './search';
@@ -45,7 +46,8 @@ function viewState(): ViewState {
 }
 const tree = new Tree(treeEl, document.getElementById('rows')!, m => vscode.postMessage(m), saveState, {
     copy: (version, id, what) => vscode.postMessage({ type: 'copy', version, id, what }),
-    menu: (x, y, version, id) => rowMenu(x, y, version, id),
+    menu: (x, y, version, id, value) => rowMenu(x, y, version, id, value),
+    edit: (version, id) => editValue(version, id),
     path: parts => showPath(parts),
 });
 
@@ -75,15 +77,40 @@ function showPath(parts: PathPart[]) {
     pathParts.scrollLeft = pathParts.scrollWidth;
 }
 
-/** The menu for a row in the tree or the table */
-function rowMenu(x: number, y: number, version: number, id: number) {
+// Editing: the extension sends the value's text, and an input opens over the value
+const valueInput = new ValueInput(
+    text => vscode.postMessage({ type: 'setValue', text }),
+    () => vscode.postMessage({ type: 'save' }),
+    () => { for (const m of waiting.splice(0)) { receive(m); } },
+    text => showToast(text),
+);
+/** Messages held back while a value is being edited, so the rows don't move under the input */
+const waiting: HostMessage[] = [];
+function editValue(version: number, id: number) {
+    if (editable) { vscode.postMessage({ type: 'edit', version, id }); } else { showToast('Values here can only be changed in the file'); }
+}
+// Save, undo and redo work on the file from here too
+document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || !loaded) { return; }
+    const key = e.key.toLowerCase();
+    const type = key === 's' && !e.shiftKey ? 'save' : key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : undefined;
+    if (!type) { return; }
+    e.preventDefault();
+    // Not passed on: some versions of VS Code would undo in the file a second time
+    e.stopPropagation();
+    if (editable) { vscode.postMessage({ type }); }
+});
+
+/** The menu for a row in the tree, the table or the graph; `value` is what "Edit value" changes */
+function rowMenu(x: number, y: number, version: number, id: number, value?: number) {
     openMenu(x, y, [
+        ...(editable && value !== undefined ? [{ label: 'Edit value', hint: view === 'tree' ? 'F2' : '', run: () => editValue(version, value) }] : []),
         { label: 'Copy path', run: () => vscode.postMessage({ type: 'copy', version, id, what: 'path' }) },
         { label: 'Copy JSON Pointer', run: () => vscode.postMessage({ type: 'copy', version, id, what: 'pointer' }) },
         { label: 'Copy value', hint: isMac ? '⌘C' : 'Ctrl+C', run: () => vscode.postMessage({ type: 'copy', version, id, what: 'value' }) },
         { label: 'Reveal in file', hint: 'Enter', run: () => vscode.postMessage({ type: 'select', version, id }) },
         { label: 'Open as table', run: () => vscode.postMessage({ type: 'openTable', version, id }) },
-    ], view === 'table' ? tableEl : treeEl);
+    ], view === 'table' ? tableEl : view === 'graph' ? graphEl : treeEl);
 }
 
 // Tree | Table
@@ -99,6 +126,7 @@ const table = new TableView(tableEl, {
 }, m => vscode.postMessage(m), {
     select: (version, id) => vscode.postMessage({ type: 'select', version, id }),
     menu: rowMenu,
+    edit: editValue,
     openInTree: (version, id) => {
         setView('tree');
         if (tree.showFiltered(id)) { return; }
@@ -111,8 +139,11 @@ const table = new TableView(tableEl, {
 const graph = new GraphView(graphEl, m => vscode.postMessage(m), {
     select: (version, id) => vscode.postMessage({ type: 'select', version, id }),
     menu: rowMenu,
+    edit: editValue,
     onStateChange: saveState,
 });
+// The graph moves under the input
+graphEl.addEventListener('wheel', () => valueInput.close(true));
 function showViews() {
     treeEl.hidden = pathBar.hidden = view !== 'tree' || !loaded;
     tableEl.hidden = tableBar.hidden = view !== 'table' || !loaded;
@@ -125,14 +156,15 @@ function setView(next: View) {
     for (const [v, b] of Object.entries(viewButtons)) { b.setAttribute('aria-selected', String(v === next)); }
     if (next === 'table' && loaded) {
         if (tablesAsked !== version) { tablesAsked = version; vscode.postMessage({ type: 'tables', version }); }
-        tableEl.focus({ preventScroll: true });
-    } else if (next === 'graph' && loaded) {
-        graphEl.focus({ preventScroll: true });
-    } else if (loaded) {
-        treeEl.focus({ preventScroll: true });
     }
+    focusView();
     saveState();
 }
+function focusView() {
+    if (loaded) { (view === 'table' ? tableEl : view === 'graph' ? graphEl : treeEl).focus({ preventScroll: true }); }
+}
+// Coming back to the viewer, e.g. after undoing in the file, puts the keyboard back in it
+window.addEventListener('focus', () => { if (document.activeElement === document.body) { focusView(); } });
 viewButtons.tree.addEventListener('click', () => setView('tree'));
 viewButtons.table.addEventListener('click', () => setView('table'));
 viewButtons.graph.addEventListener('click', () => setView('graph'));
@@ -198,9 +230,18 @@ function showStatus(text: string, kind: '' | 'error' | 'note' = '') {
 let problem = false;
 let loaded = false;
 let version = -1;
+/** Whether values can be changed from here */
+let editable = false;
 
 window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
     const m = e.data;
+    if (m.type === 'document') { valueInput.settled(); }
+    const urgent = m.type === 'editDone' || m.type === 'toast';
+    if (valueInput.isOpen && !urgent && (waiting.length || (m.type === 'document' && m.version !== version))) { waiting.push(m); return; }
+    receive(m);
+});
+
+function receive(m: HostMessage) {
     switch (m.type) {
         case 'progress':
             showStatus(`Reading file… ${Math.floor((m.loaded / m.total) * 100)}%`);
@@ -227,6 +268,7 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
             if (changed) { search.newVersion(); }
             loaded = true;
             version = m.version;
+            editable = tree.editable = m.editable;
             tree.setDocument(m.version, m.root);
             graph.setDocument(m.version, m.root);
             // The open table is found again by its pointer; ids change with every version
@@ -248,6 +290,14 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
             break;
         case 'filteredRows':
             tree.addFilteredRows(m.version, m.rows);
+            break;
+        case 'edit': {
+            const place = m.version === version ? (view === 'table' ? table : view === 'graph' ? graph : tree).placeOf(m.id) : undefined;
+            if (place) { valueInput.show(place, m.text); }
+            break;
+        }
+        case 'editDone':
+            valueInput.done(m.error);
             break;
         case 'toast':
             showToast(m.text);
@@ -273,7 +323,7 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
             table.setStatus(m.text);
             break;
     }
-});
+}
 
 // Saved right away, so the viewer comes back after a restart even if it's hidden or closed before the file is read
 if (!saved) { vscode.setState(viewState()); }
