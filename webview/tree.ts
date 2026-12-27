@@ -21,17 +21,25 @@ export function childPointer(parent: string, key: string | number): string {
 }
 // Group ids start with a character a pointer never starts with
 export const groupId = (pointer: string, start: number, end: number) => `\u0001${pointer}\u0001${start}-${end}`;
+// Rows of the filtered tree go by node id: their parents' keys may not be loaded, so their pointer isn't known.
+// Real pointers are empty or start with a slash, whatever their keys contain.
+const FILTERED = '\u0002';
+const filteredPointer = (id: number) => FILTERED + id;
+const isFiltered = (id: string) => id.startsWith(FILTERED) || id.startsWith('\u0001' + FILTERED);
 
 export { groupSize };
 
 const isContainer = (r: Row) => r.kind === Kind.Object || r.kind === Kind.Array;
 const isJsonString = (r: Row) => r.kind === Kind.String && !!r.json;
 const signature = (r: Row) => `${r.kind}|${r.text ?? ''}|${r.truncated ? 1 : 0}|${r.size ?? ''}`;
-const itemKey = (item: Item | undefined) => !item || item.t === 'loading' ? undefined : item.t === 'group' ? item.id : item.pointer;
+const itemKey = (item: Item | undefined) => item?.t === 'group' ? item.id : item?.t === 'node' ? item.pointer : undefined;
 const parentPointer = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')));
 
 type Item =
-    | { t: 'node'; row: Row; pointer: string; depth: number; pos: number; setSize: number }
+    /** `leads`: a filtered row with matches inside it; it opens to those only */
+    | { t: 'node'; row: Row; pointer: string; depth: number; pos: number; setSize: number; leads?: boolean }
+    /** A filtered row that isn't loaded yet: row `at` of the filter */
+    | { t: 'filtered'; id: number; at: number; depth: number; leads: boolean }
     | { t: 'group'; parent: Row; pointer: string; id: string; start: number; end: number; depth: number; pos: number; setSize: number }
     | { t: 'loading'; depth: number };
 
@@ -86,7 +94,7 @@ export class Tree {
     }
 
     get state(): TreeState {
-        return { expanded: [...this.expanded], scrollTop: this.scroller.scrollTop, active: this.active };
+        return { expanded: [...this.expanded].filter(id => !isFiltered(id)), scrollTop: this.scroller.scrollTop, active: this.active };
     }
 
     restore(s: TreeState) {
@@ -121,6 +129,103 @@ export class Tree {
     private matches: ReadonlySet<number> = new Set();
     private currentMatch: number | undefined;
 
+    /** Whether only matches are to be shown; the rows for that arrive in setFilter() */
+    private filtering = false;
+    /** Waiting for setFilter(), after the query or the document changed; until then the old rows stay */
+    private filterDue = false;
+    private filter: { ids: Int32Array; depths: Int32Array } | undefined;
+    private readonly filteredRows = new Map<number, Row>();
+    private readonly filteredAsked = new Set<number>();
+    /** Filtered rows closed by the user; the others with matches inside are open */
+    private readonly closed = new Set<number>();
+    /** A new document version, held back until its filter arrives so the whole tree doesn't flash up */
+    private heldDocument: { version: number; root: Row } | undefined;
+    private pendingMatch: { version: number; id: number } | undefined;
+
+    /** Turns the filtered tree on (called again for every new query) or off */
+    setFiltering(on: boolean) {
+        if (on) {
+            this.filtering = this.filterDue = true;
+            return;
+        }
+        if (!this.filtering) { return; }
+        this.filtering = this.filterDue = false;
+        this.pendingMatch = undefined;
+        const held = this.heldDocument;
+        this.heldDocument = undefined;
+        const active = this.items[this.active];
+        const hadFilter = !!this.filter;
+        this.dropFilter();
+        if (held) { this.setDocument(held.version, held.root); return; }
+        if (!hadFilter) { return; }
+        // Show the same row again among everything around it
+        this.refresh();
+        if (active?.t === 'node') { this.send({ type: 'revealNode', version: this.version, id: active.row.id }); }
+    }
+
+    /** The rows that lead to matches, for the latest query */
+    setFilter(version: number, ids: Int32Array, depths: Int32Array) {
+        const held = this.heldDocument;
+        if (!this.filtering || version !== (held?.version ?? this.version)) { return; }
+        const active = this.items[this.active];
+        const keep = held || this.pendingScroll !== undefined;
+        this.dropFilter();
+        this.filterDue = this.expanding = false;
+        this.filter = { ids, depths };
+        if (held) {
+            this.heldDocument = undefined;
+            this.load(held.version, held.root);
+        }
+        this.refresh();
+        this.restoreScroll();
+        const pending = this.pendingMatch?.version === version ? this.pendingMatch.id : undefined;
+        this.pendingMatch = undefined;
+        if (pending !== undefined) { this.showFiltered(pending); return; }
+        // Same document: stay on the row the user was on, or go to the current match
+        if (keep || (active?.t === 'node' && this.showFiltered(active.row.id)) || (this.currentMatch !== undefined && this.showFiltered(this.currentMatch))) { return; }
+        this.active = this.scroller.scrollTop = 0;
+        this.paint();
+    }
+
+    addFilteredRows(version: number, rows: Row[]) {
+        if (version !== this.version) { return; }
+        for (const row of rows) { this.filteredRows.set(row.id, row); }
+        this.paint();
+    }
+
+    private dropFilter() {
+        this.filter = undefined;
+        this.filteredAsked.clear();
+        this.closed.clear();
+        for (const id of this.expanded) { if (isFiltered(id)) { this.expanded.delete(id); } }
+    }
+
+    /** Whether row `at` of the filter has matches inside it */
+    private leads(at: number): boolean {
+        const { depths } = this.filter!;
+        return at + 1 < depths.length && depths[at + 1] > depths[at];
+    }
+
+    /** Makes a filtered row active, opening what's closed around it; false when the filter leaves it out */
+    showFiltered(id: number): boolean {
+        if (!this.filter) { return false; }
+        const { ids, depths } = this.filter;
+        let lo = 0, hi = ids.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (ids[mid] < id) { lo = mid + 1; } else { hi = mid; }
+        }
+        if (ids[lo] !== id) { return false; }
+        if (this.closed.size) {
+            for (let at = lo - 1, depth = depths[lo]; at >= 0 && depth > 0; at--) {
+                if (depths[at] < depth) { depth = depths[at]; this.closed.delete(ids[at]); }
+            }
+            this.refresh();
+        }
+        this.activate(this.items.findIndex(item => (item.t === 'filtered' && item.id === id) || (item.t === 'node' && item.leads !== undefined && item.row.id === id)));
+        return true;
+    }
+
     /** Search matches to highlight, by node id */
     setMatches(matches: ReadonlySet<number>, current: number | undefined) {
         this.matches = matches;
@@ -129,20 +234,34 @@ export class Tree {
     }
 
     setDocument(version: number, root: Row) {
+        if (this.filtering && version !== this.version) {
+            this.heldDocument = { version, root };
+            this.filterDue = true;
+            return;
+        }
+        this.load(version, root);
+        this.refresh();
+        this.restoreScroll();
+    }
+
+    private load(version: number, root: Row) {
         if (version !== this.version) {
-            if (this.version !== -1) { this.keepPlace(); }
+            if (this.version !== -1 && !this.filter) { this.keepPlace(); }
             this.pages.clear();
             this.requested.clear();
             this.decoded.clear();
             this.decodeAsked.clear();
+            this.filteredRows.clear();
         }
         this.version = version;
         this.root = root;
-        this.refresh();
-        if (this.pendingScroll !== undefined) {
-            this.scroller.scrollTop = this.pendingScroll;
-            this.pendingScroll = undefined;
-        }
+    }
+
+    private restoreScroll() {
+        if (this.pendingScroll === undefined) { return; }
+        this.scroller.scrollTop = this.pendingScroll;
+        this.pendingScroll = undefined;
+        this.paint();
     }
 
     /** Remembers where the user is, by path, before the rows are replaced by a new version */
@@ -159,7 +278,13 @@ export class Tree {
     }
 
     /** Opens every parent of a path (the editor cursor moved) and makes it the active row */
-    reveal(version: number, path: PathStep[], pages: Page[] = []) {
+    reveal(version: number, id: number, path: PathStep[], pages: Page[] = []) {
+        if (this.filtering) {
+            if (this.filterDue) { this.pendingMatch = { version, id }; }
+            // Moving the cursor to something that isn't a match leaves the filtered tree alone
+            else if (version === this.version) { this.showFiltered(id); }
+            return;
+        }
         if (version !== this.version) { return; }
         // The pages along the path come with the reveal, so it needs no round-trip per level
         for (const p of pages) { this.pages.set(`${p.id}:${p.start}`, p.rows); }
@@ -195,6 +320,11 @@ export class Tree {
         const index = this.items.findIndex(item => item.t === 'node' && item.pointer === target);
         if (index < 0) { return; }
         this.pendingReveal = undefined;
+        this.activate(index);
+    }
+
+    /** Makes a row active and scrolls to it if it's out of view */
+    private activate(index: number) {
         this.active = index;
         const y = index * ROW_HEIGHT, s = this.scroller;
         if (y < s.scrollTop || y + ROW_HEIGHT > s.scrollTop + s.clientHeight) { s.scrollTop = y - s.clientHeight / 3; }
@@ -235,7 +365,39 @@ export class Tree {
             this.items = [{ t: 'node', row: root, pointer: '', depth: 0, pos: 1, setSize: 1 }];
             return;
         }
-        const stack: Task[] = [{ t: 'range', parent: root, pointer: '', depth: 0, start: 0, end: root.size ?? 0 }];
+        if (this.filter) { this.flattenFilter(this.filter, out); } else { this.walk([{ t: 'range', parent: root, pointer: '', depth: 0, start: 0, end: root.size ?? 0 }], out); }
+        this.items = out;
+    }
+
+    /** The filtered tree: rows that lead to matches, without what's inside closed ones */
+    private flattenFilter({ ids, depths }: { ids: Int32Array; depths: Int32Array }, out: Item[]) {
+        for (let at = 0; at < ids.length;) {
+            const id = ids[at], depth = depths[at], row = this.filteredRows.get(id), leads = this.leads(at);
+            out.push(row ? { t: 'node', row, pointer: filteredPointer(id), depth, pos: 0, setSize: 0, leads } : { t: 'filtered', id, at, depth, leads });
+            // A match with no matches inside opens like any other row
+            if (row && !leads && this.expanded.has(filteredPointer(id))) { this.walk(this.inside(row, filteredPointer(id), depth + 1), out); }
+            at++;
+            if (leads && this.closed.has(id)) { while (at < ids.length && depths[at] > depth) { at++; } }
+        }
+    }
+
+    /** What to lay out inside an open row */
+    private inside(row: Row, pointer: string, depth: number): Task[] {
+        if (isContainer(row)) { return row.size ? [{ t: 'range', parent: row, pointer, depth, start: 0, end: row.size }] : []; }
+        if (!isJsonString(row)) { return []; }
+        // JSON inside a string: its decoded root's children, once the extension has read it
+        const inner = this.decoded.get(row.id);
+        if (inner) { return [{ t: 'range', parent: inner, pointer, depth, start: 0, end: inner.size ?? 0 }]; }
+        if (inner === null) { return []; }
+        if (!this.decodeAsked.has(row.id)) {
+            this.decodeAsked.add(row.id);
+            this.send({ type: 'decode', version: this.version, id: row.id });
+        }
+        return [{ t: 'emit', item: { t: 'loading', depth } }];
+    }
+
+    /** Lays out ranges of children and everything open inside them */
+    private walk(stack: Task[], out: Item[]) {
         while (stack.length) {
             const task = stack.pop()!;
             if (task.t === 'emit') { out.push(task.item); continue; }
@@ -256,27 +418,12 @@ export class Tree {
                     rows.forEach((row, i) => {
                         const p = childPointer(pointer, row.key!);
                         tasks.push({ t: 'emit', item: { t: 'node', row, pointer: p, depth, pos: start + i + 1, setSize: parent.size ?? 0 } });
-                        if (isContainer(row) && row.size && this.expanded.has(p)) {
-                            tasks.push({ t: 'range', parent: row, pointer: p, depth: depth + 1, start: 0, end: row.size });
-                        } else if (isJsonString(row) && this.expanded.has(p)) {
-                            // JSON inside a string: its decoded root's children, once the extension has read it
-                            const inner = this.decoded.get(row.id);
-                            if (inner) {
-                                tasks.push({ t: 'range', parent: inner, pointer: p, depth: depth + 1, start: 0, end: inner.size ?? 0 });
-                            } else if (inner === undefined) {
-                                if (!this.decodeAsked.has(row.id)) {
-                                    this.decodeAsked.add(row.id);
-                                    this.send({ type: 'decode', version: this.version, id: row.id });
-                                }
-                                tasks.push({ t: 'emit', item: { t: 'loading', depth: depth + 1 } });
-                            }
-                        }
+                        if (this.expanded.has(p)) { tasks.push(...this.inside(row, p, depth + 1)); }
                     });
                 }
             }
             for (let i = tasks.length - 1; i >= 0; i--) { stack.push(tasks[i]); }
         }
-        this.items = out;
     }
 
     refresh() {
@@ -319,9 +466,23 @@ export class Tree {
         const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN);
         const last = Math.min(this.items.length, Math.ceil((top + height) / ROW_HEIGHT) + OVERSCAN);
         const frag = document.createDocumentFragment();
-        for (let i = first; i < last; i++) { frag.append(this.renderItem(this.items[i], i)); }
+        for (let i = first; i < last; i++) { frag.append(this.renderItem(this.loaded(i), i)); }
         this.canvas.replaceChildren(frag);
         this.scroller.setAttribute('aria-activedescendant', `row-${this.active}`);
+    }
+
+    /** The item at an index; a filtered row is filled in once its page is here, and asked for until then */
+    private loaded(index: number): Item {
+        const item = this.items[index];
+        if (item.t !== 'filtered') { return item; }
+        const row = this.filteredRows.get(item.id);
+        if (row) { return this.items[index] = { t: 'node', row, pointer: filteredPointer(item.id), depth: item.depth, pos: 0, setSize: 0, leads: item.leads }; }
+        const start = Math.floor(item.at / PAGE) * PAGE;
+        if (!this.filteredAsked.has(start)) {
+            this.filteredAsked.add(start);
+            this.send({ type: 'filteredRows', version: this.version, start, count: PAGE });
+        }
+        return item;
     }
 
     private renderItem(item: Item, index: number): HTMLElement {
@@ -336,13 +497,15 @@ export class Tree {
         if (index === this.active) { el.classList.add('active'); el.setAttribute('aria-selected', 'true'); }
         const twist = span('twist', '›');
         el.append(twist);
-        if (item.t === 'loading') {
+        if (item.t === 'loading' || item.t === 'filtered') {
             twist.classList.add('leaf');
             el.append(span('meta', 'Loading…'));
             return el;
         }
-        el.setAttribute('aria-posinset', String(item.pos));
-        el.setAttribute('aria-setsize', String(item.setSize));
+        if (item.setSize) {
+            el.setAttribute('aria-posinset', String(item.pos));
+            el.setAttribute('aria-setsize', String(item.setSize));
+        }
         if (item.t === 'group') {
             const open = this.expanded.has(item.id);
             twist.classList.toggle('open', open);
@@ -355,9 +518,8 @@ export class Tree {
         const row = item.row;
         this.markChanged(el, item.pointer, row);
         if (this.matches.has(row.id)) { el.classList.add(row.id === this.currentMatch ? 'current-match' : 'match'); }
-        const openable = this.opens(row);
-        if (openable) {
-            const open = this.expanded.has(item.pointer);
+        const open = this.isOpen(item);
+        if (open !== undefined) {
             twist.classList.toggle('open', open);
             el.setAttribute('aria-expanded', String(open));
         } else {
@@ -388,14 +550,20 @@ export class Tree {
 
     /** Opens every object and array (not groups) until about EXPAND_LIMIT rows show; pages load as it goes */
     expandAll() {
-        this.expanding = true;
+        if (this.filter) { this.closed.clear(); } else { this.expanding = true; }
         this.refresh();
         this.onStateChange();
     }
 
     collapseAll() {
         this.expanding = false;
-        this.expanded.clear();
+        if (this.filter) {
+            const { ids } = this.filter;
+            for (let at = 0; at < ids.length; at++) { if (this.leads(at)) { this.closed.add(ids[at]); } }
+            for (const id of this.expanded) { if (isFiltered(id)) { this.expanded.delete(id); } }
+        } else {
+            this.expanded.clear();
+        }
         this.scroller.scrollTop = 0;
         this.active = 0;
         this.refresh();
@@ -440,17 +608,21 @@ export class Tree {
     }
 
     private toggle(index: number) {
-        const item = this.items[index];
-        if (!item || item.t === 'loading') { return; }
-        const id = item.t === 'group' ? item.id : item.pointer;
-        if (item.t === 'node' && !this.opens(item.row)) { return; }
-        if (this.expanded.has(id)) { this.expanded.delete(id); } else { this.expanded.add(id); }
+        const item = this.items[index], open = item && this.isOpen(item);
+        if (open === undefined || (item.t !== 'group' && item.t !== 'node')) { return; }
+        if (item.t === 'node' && item.leads) {
+            if (open) { this.closed.add(item.row.id); } else { this.closed.delete(item.row.id); }
+        } else {
+            const id = item.t === 'group' ? item.id : item.pointer;
+            if (open) { this.expanded.delete(id); } else { this.expanded.add(id); }
+        }
         this.refresh();
         this.onStateChange();
     }
 
     private isOpen(item: Item): boolean | undefined {
         if (item.t === 'group') { return this.expanded.has(item.id); }
+        if (item.t === 'node' && item.leads) { return !this.closed.has(item.row.id); }
         if (item.t === 'node' && this.opens(item.row)) { return this.expanded.has(item.pointer); }
         return undefined;
     }
