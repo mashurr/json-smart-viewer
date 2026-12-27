@@ -1,8 +1,8 @@
 {
   "name": "json-smart-viewer",
   "displayName": "JSON Smart Viewer",
-  "description": "Explore big or messy JSON as a tree, table or graph, linked to your editor. Fast on files of hundreds of MB.",
-  "version": "0.1.0",
+  "description": "Explore, edit and compare big or messy JSON as a tree, table or graph, linked to your editor. Fast on files of hundreds of MB.",
+  "version": "0.2.0",
   "publisher": "mashurr",
   "icon": "icon.png",
   "repository": {
@@ -24,6 +24,8 @@
     "table",
     "graph",
     "large files",
+    "compare",
+    "json diff",
     "jsonl",
     "jsonc",
     "explorer"
