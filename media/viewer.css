@@ -144,6 +144,16 @@ button.icon[aria-pressed="true"] {
 .preview { flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
 .preview .value { opacity: 0.85; font-weight: normal; }
 
+/* Parents of the topmost row, pinned while their children scroll by */
+.pinned { position: sticky; top: 0; left: 0; z-index: 2; height: 0; }
+.pinned::before {
+    content: ''; position: absolute; left: 0; right: 0; height: calc(var(--rows, 0) * 22px);
+    background: var(--vscode-editorStickyScroll-background, var(--vscode-editor-background));
+    box-shadow: var(--vscode-editorStickyScroll-shadow, var(--vscode-scrollbar-shadow, transparent)) 0 3px 3px -2px;
+}
+.pinned .row:hover { background: var(--vscode-editorStickyScrollHover-background, var(--vscode-list-hoverBackground)); }
+.pinned .acts { display: none !important; }
+
 /* The active row's path, below the tree */
 .path {
     display: flex; flex: none; align-items: center; gap: 4px; height: 26px; padding: 0 8px;
