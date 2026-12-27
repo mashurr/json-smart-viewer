@@ -8,6 +8,7 @@ import { Build, buildIndex } from './index/build';
 import { JsonIndex } from './index/query';
 import { isScanError } from './index/scanner';
 import { Searcher } from './search';
+import { Filter, buildFilter, filteredRows } from './filter';
 import { accessorPath, formatJson, jsonPointer } from './copy';
 import { SortJob, findTables, nodeByPointer, sortInWorker, sortKeys, tableColumns, tableInfo, tableRows, tableShape } from './table';
 
@@ -78,6 +79,12 @@ export class ViewerPanel {
     private sortJob: { key: string; cancel(): void } | undefined;
     private tablesRun = 0;
     private query = '';
+    /** All matches for the query, once the search has finished */
+    private matches: number[] | undefined;
+    /** Whether the tree shows only matches, and the rows that leaves */
+    private filtering = false;
+    private filter: Filter | undefined;
+    private filterRun = 0;
     private readonly disposables: vscode.Disposable[] = [];
 
     /** `document` is absent for files VS Code doesn't share with extensions (over 50 MB) or that aren't open */
@@ -216,6 +223,7 @@ export class ViewerPanel {
             this.nextBase = result.count;
             this.cancelSort();
             this.table = undefined;
+            this.matches = this.filter = undefined;
             this.post(this.documentMessage());
             // Matches are node ids, which change with every version
             if (this.query) { void this.runSearch(); }
@@ -264,6 +272,15 @@ export class ViewerPanel {
                 this.query = m.query;
                 void this.runSearch();
                 break;
+            case 'filter':
+                this.filtering = m.on;
+                void this.runFilter();
+                break;
+            case 'filteredRows':
+                if (ix && m.version === ix.version && this.filter) {
+                    this.post({ type: 'filteredRows', version: ix.version, rows: filteredRows(ix, this.filter, m.start, Math.min(m.count, PAGE)) });
+                }
+                break;
             case 'tables': {
                 if (!ix || m.version !== ix.version) { return; }
                 const run = ++this.tablesRun;
@@ -284,7 +301,7 @@ export class ViewerPanel {
                 break;
             case 'revealNode': {
                 if (!ix || m.version !== ix.version || !(m.id > 0 && m.id < ix.data.count)) { return; }
-                this.post(this.revealMessage(ix, ix.pathAt(ix.hitStart(m.id)).path));
+                this.post(this.revealMessage(ix, m.id, ix.pathAt(ix.hitStart(m.id)).path));
                 break;
             }
             case 'children': {
@@ -372,8 +389,8 @@ export class ViewerPanel {
     private revealCursor(position: vscode.Position) {
         const ix = this.index, document = this.document;
         if (!ix || !document) { return; }
-        const { path: steps } = ix.pathAt(this.edits.backward(document.offsetAt(position)));
-        if (steps.length) { this.post(this.revealMessage(ix, steps)); }
+        const { id, path: steps } = ix.pathAt(this.edits.backward(document.offsetAt(position)));
+        if (steps.length) { this.post(this.revealMessage(ix, id, steps)); }
     }
 
     /** Which index a node id belongs to: the main one, or JSON decoded from a string */
@@ -519,20 +536,39 @@ export class ViewerPanel {
 
     private async runSearch() {
         const ix = this.index, query = this.query;
+        this.matches = undefined;
         if (!ix || !query) {
             this.searcher.cancel();
             if (ix) { this.post({ type: 'matches', version: ix.version, query, reset: true, ids: [], total: 0, capped: false, done: true }); }
             return;
         }
         let reset = true;
+        const found: number[] = [];
         await this.searcher.search(ix, query, batch => {
             this.post({ type: 'matches', version: ix.version, query, reset, ...batch });
             reset = false;
+            for (const id of batch.ids) { found.push(id); }
+            if (batch.done) {
+                this.matches = found;
+                void this.runFilter();
+            }
         });
     }
 
+    /** Works out the filtered tree once there's a finished search and the filter is on */
+    private async runFilter() {
+        const run = ++this.filterRun, ix = this.index, query = this.query;
+        this.filter = undefined;
+        if (!ix || !this.filtering || !this.matches) { return; }
+        const isCurrent = () => run === this.filterRun && this.index === ix;
+        const filter = await buildFilter(ix, this.matches, isCurrent);
+        if (!filter || !isCurrent()) { return; }
+        this.filter = filter;
+        this.post({ type: 'filtered', version: ix.version, query, ids: filter.ids, depths: filter.depths });
+    }
+
     /** A reveal carries the pages the view needs along the path, however deep it is */
-    private revealMessage(ix: JsonIndex, steps: PathStep[]): HostMessage {
+    private revealMessage(ix: JsonIndex, id: number, steps: PathStep[]): HostMessage {
         if (steps.length > MAX_REVEAL_DEPTH) {
             this.post({ type: 'toast', text: `Nested ${steps.length.toLocaleString()} levels deep; showing the first ${MAX_REVEAL_DEPTH.toLocaleString()}` });
             steps = steps.slice(0, MAX_REVEAL_DEPTH);
@@ -544,7 +580,7 @@ export class ViewerPanel {
             pages.push({ id: parent, start, rows: ix.rows(parent, start, end - start) });
             parent = ix.child(parent, step.index);
         }
-        return { type: 'reveal', version: ix.version, path: steps, pages };
+        return { type: 'reveal', version: ix.version, id, path: steps, pages };
     }
 
     private post(m: HostMessage) {

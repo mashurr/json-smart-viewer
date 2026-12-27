@@ -62,6 +62,12 @@ button.icon {
 }
 button.icon:hover { background: var(--vscode-toolbar-hoverBackground); }
 button.icon:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+button.icon[aria-pressed="true"] {
+    background: var(--vscode-inputOption-activeBackground);
+    color: var(--vscode-inputOption-activeForeground);
+    outline: 1px solid var(--vscode-inputOption-activeBorder, transparent);
+}
+.funnel { display: inline-block; width: 11px; height: 10px; background: currentColor; clip-path: polygon(0 0, 100% 0, 62% 50%, 62% 100%, 38% 82%, 38% 50%); }
 
 .status {
     padding: 6px 12px;

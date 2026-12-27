@@ -28,6 +28,7 @@ export class SearchBox {
         private readonly send: (m: ViewMessage) => void,
         private readonly onChange: (matches: ReadonlySet<number>, current: number | undefined) => void,
         private readonly onDone: () => void,
+        private readonly onQuery: (query: string) => void,
     ) {
         input.addEventListener('input', () => {
             clearTimeout(this.timer);
@@ -74,6 +75,7 @@ export class SearchBox {
         this.done = !query;
         this.current = -1;
         this.jump = jump && !!query;
+        this.onQuery(query);
         this.send({ type: 'search', query });
         this.update();
     }

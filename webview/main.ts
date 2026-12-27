@@ -7,6 +7,8 @@ import { Tree, TreeState } from './tree';
 
 interface ViewState extends TreeState {
     query?: string;
+    /** The tree shows only matches */
+    filter?: boolean;
     view?: View;
     /** The table on show, by JSON Pointer, and its sort */
     table?: string;
@@ -29,7 +31,7 @@ let saveTimer = 0;
 const isMac = navigator.platform.toUpperCase().includes('MAC');
 function saveState() {
     clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => vscode.setState({ ...tree.state, query: search.value, view, table: table.pointer, sort: table.sortState, graph: graph.state }), 200);
+    saveTimer = window.setTimeout(() => vscode.setState({ ...tree.state, query: search.value, filter: filtering, view, table: table.pointer, sort: table.sortState, graph: graph.state }), 200);
 }
 const tree = new Tree(treeEl, document.getElementById('rows')!, m => vscode.postMessage(m), saveState, {
     copy: (version, id, what) => vscode.postMessage({ type: 'copy', version, id, what }),
@@ -60,7 +62,13 @@ const table = new TableView(tableEl, {
 }, m => vscode.postMessage(m), {
     select: (version, id) => vscode.postMessage({ type: 'select', version, id }),
     menu: rowMenu,
-    openInTree: (version, id) => { setView('tree'); vscode.postMessage({ type: 'revealNode', version, id }); },
+    openInTree: (version, id) => {
+        setView('tree');
+        if (tree.showFiltered(id)) { return; }
+        // The filter leaves this row out, but it was asked for
+        if (filtering && search.value) { setFiltering(false); }
+        vscode.postMessage({ type: 'revealNode', version, id });
+    },
     onStateChange: saveState,
 });
 const graph = new GraphView(graphEl, m => vscode.postMessage(m), {
@@ -72,7 +80,7 @@ function showViews() {
     treeEl.hidden = view !== 'tree' || !loaded;
     tableEl.hidden = tableBar.hidden = view !== 'table' || !loaded;
     graphEl.hidden = view !== 'graph' || !loaded;
-    document.getElementById('tree-tools')!.hidden = view !== 'tree';
+    document.getElementById('tree-tools')!.hidden = onlyMatches.hidden = view !== 'tree';
 }
 function setView(next: View) {
     view = next;
@@ -103,6 +111,21 @@ document.addEventListener('click', e => {
     }
 }, true);
 
+// Show only matches: the tree without the rows that don't lead to a match
+const onlyMatches = document.getElementById('only-matches')!;
+let filtering = false;
+function setFiltering(on: boolean) {
+    filtering = on;
+    onlyMatches.setAttribute('aria-pressed', String(on));
+    tree.setFiltering(on && !!search.value);
+    vscode.postMessage({ type: 'filter', on });
+}
+onlyMatches.addEventListener('click', () => {
+    setFiltering(!filtering);
+    saveState();
+    document.getElementById('search')!.focus();
+});
+
 const toast = document.getElementById('toast')!;
 let toastTimer = 0;
 function showToast(text: string) {
@@ -119,6 +142,7 @@ const search = new SearchBox(
     m => vscode.postMessage(m),
     (matches, current) => { tree.setMatches(matches, current); table.setMatches(matches, current); graph.setMatches(matches, current); },
     () => treeEl.focus(),
+    query => tree.setFiltering(filtering && !!query),
 );
 const saved = vscode.getState();
 if (saved) {
@@ -156,7 +180,7 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
             showStatus(`${m.line ? `Line ${m.line}, column ${m.column}: ` : ''}${m.message} — showing the last valid version.`, 'error');
             break;
         case 'reveal':
-            if (view === 'graph') { graph.reveal(m.version, m.path, m.pages); } else { tree.reveal(m.version, m.path, m.pages); }
+            if (view === 'graph') { graph.reveal(m.version, m.path, m.pages); } else { tree.reveal(m.version, m.id, m.path, m.pages); }
             break;
         case 'document': {
             problem = false;
@@ -181,6 +205,12 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
             break;
         case 'matches':
             search.receive(m);
+            break;
+        case 'filtered':
+            if (m.query === search.value) { tree.setFilter(m.version, m.ids, m.depths); }
+            break;
+        case 'filteredRows':
+            tree.addFilteredRows(m.version, m.rows);
             break;
         case 'toast':
             showToast(m.text);
@@ -210,4 +240,5 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
 
 showStatus('Reading file…');
 vscode.postMessage({ type: 'ready' });
+if (saved?.filter) { setFiltering(true); }
 if (saved?.query) { search.restore(saved.query); }

@@ -88,10 +88,13 @@ export type HostMessage =
     | { type: 'editing' }
     /** The edited text is invalid; the last valid version stays on screen */
     | { type: 'problem'; message: string; line: number; column: number }
-    /** Show the node at this path (the editor cursor moved, or a search match was chosen) */
-    | { type: 'reveal'; version: number; path: PathStep[]; pages: Page[] }
+    /** Show the node at this path (the editor cursor moved, or a search match was chosen); very deep paths are cut */
+    | { type: 'reveal'; version: number; id: number; path: PathStep[]; pages: Page[] }
     /** Matches for the current search; `reset` starts a new list */
     | { type: 'matches'; version: number; query: string; reset: boolean; ids: number[]; total: number; capped: boolean; done: boolean }
+    /** The tree reduced to the current matches and their parents: every row's node and depth, in document order */
+    | { type: 'filtered'; version: number; query: string; ids: Int32Array; depths: Int32Array }
+    | { type: 'filteredRows'; version: number; rows: Row[] }
     /** A short confirmation to show, e.g. after copying */
     | { type: 'toast'; text: string }
     /** The JSON inside a string, opened: its root row, or why it couldn't be read */
@@ -111,6 +114,10 @@ export type ViewMessage =
     | { type: 'select'; version: number; id: number }
     /** Search keys and values; an empty query clears the search */
     | { type: 'search'; query: string }
+    /** Whether the tree shows only matches while there is a query */
+    | { type: 'filter'; on: boolean }
+    /** Rows of the filtered tree, by position */
+    | { type: 'filteredRows'; version: number; start: number; count: number }
     /** Show this node in the viewer (a search match) */
     | { type: 'revealNode'; version: number; id: number }
     /** Copy a node's path, JSON Pointer or value to the clipboard */
