@@ -525,7 +525,7 @@ export class Tree {
             twist.classList.add('leaf');
         }
         if (row.key !== undefined) {
-            el.append(span('key', typeof row.key === 'number' ? String(row.key) : JSON.stringify(row.key)), span('punct', ':'));
+            el.append(span('key', keyText(row.key)), span('punct', ':'));
         }
         const value = open === false && row.preview ? previewElement(row) : valueElement(row);
         el.append(value, ...decorate(value, row, row.key));

@@ -5,7 +5,7 @@
 import { Kind, PAGE, Page, PathStep, Row, ViewMessage } from '../src/protocol';
 import { closeMenu } from './menu';
 import { decorate } from './previews';
-import { childPointer, groupId, groupSize, span, valueElement } from './tree';
+import { childPointer, groupId, groupSize, span, valueElement, keyText } from './tree';
 
 const CARD_WIDTH = 260;
 const COLUMN_GAP = 90;
@@ -174,7 +174,7 @@ export class GraphView {
             for (const row of rows) {
                 if (isContainer(row)) {
                     const p = childPointer(pointer, row.key!);
-                    all.push({ t: 'port', row, child: { id: p, pointer: p, parent: row, start: 0, end: row.size!, label: keyLabel(row.key!), meta: summary(row) } });
+                    all.push({ t: 'port', row, child: { id: p, pointer: p, parent: row, start: 0, end: row.size!, label: keyText(row.key!), meta: summary(row) } });
                 } else {
                     all.push({ t: 'value', row });
                 }
@@ -287,7 +287,7 @@ export class GraphView {
             } else {
                 const row = e.row;
                 r.dataset.id = String(row.id);
-                r.append(span('key', keyLabel(row.key!)));
+                r.append(span('key', keyText(row.key!)));
                 if (e.t === 'port') {
                     r.classList.add('port');
                     r.append(span('meta', summary(row)), span('arrow', this.open.has(e.child.id) ? '▾' : '▸'));
@@ -477,10 +477,6 @@ export class GraphView {
 
     /** Test hook: how many cards are drawn */
     get drawn(): number { return this.layer.querySelectorAll('.card').length; }
-}
-
-function keyLabel(key: string | number): string {
-    return typeof key === 'number' ? String(key) : JSON.stringify(key);
 }
 
 function summary(r: Row): string {
