@@ -25,6 +25,8 @@ export interface TableActions {
 
 const isContainer = (k: Kind) => k === Kind.Object || k === Kind.Array;
 
+const optionLabel = (t: TableInfo) => `${t.path} — ${t.rows.toLocaleString()} row${t.rows === 1 ? '' : 's'}`;
+
 export class TableView {
     private version = -1;
     private info: TableInfo | undefined;
@@ -75,7 +77,7 @@ export class TableView {
         select.replaceChildren(...tables.map(t => {
             const o = document.createElement('option');
             o.value = String(t.id);
-            o.textContent = `${t.path} — ${t.rows.toLocaleString()} rows`;
+            o.textContent = optionLabel(t);
             return o;
         }));
         if (this.info) { select.value = String(this.info.id); }
@@ -99,7 +101,7 @@ export class TableView {
         if (![...this.bar.select.options].some(o => o.value === String(info.id))) {
             const o = document.createElement('option');
             o.value = String(info.id);
-            o.textContent = `${info.path} — ${info.rows.toLocaleString()} rows`;
+            o.textContent = optionLabel(info);
             this.bar.select.prepend(o);
         }
         this.bar.select.value = String(info.id);
