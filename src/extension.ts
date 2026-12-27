@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { ViewerPanel } from './panel';
+import { VIEW_TYPE, ViewerPanel } from './panel';
 
 const LANGUAGES = new Set(['json', 'jsonc', 'jsonl']);
 const EXTENSIONS = /\.(json|jsonc|jsonl|ndjson)$/i;
@@ -29,6 +29,10 @@ export function activate(context: vscode.ExtensionContext) {
                 return;
             }
             ViewerPanel.showSelection(context, editor.document, editor.document.offsetAt(selection.start), editor.document.getText(selection), editor.viewColumn);
+        }),
+        // After a window reload or restart VS Code brings the tabs back and asks for their contents
+        vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
+            async deserializeWebviewPanel(panel, state: unknown) { ViewerPanel.restore(context, panel, state); },
         }),
     );
 }

@@ -6,6 +6,8 @@ import { GraphState, GraphView } from './graph';
 import { Tree, TreeState } from './tree';
 
 interface ViewState extends TreeState {
+    /** The file on show, for the extension to open again after VS Code restarts; empty for selected text */
+    file: string;
     query?: string;
     /** The tree shows only matches */
     filter?: boolean;
@@ -27,11 +29,17 @@ const vscode = acquireVsCodeApi();
 const status = document.getElementById('status')!;
 const treeEl = document.getElementById('tree')!;
 
+const file = decodeURIComponent(document.body.dataset.file!);
 let saveTimer = 0;
 const isMac = navigator.platform.toUpperCase().includes('MAC');
 function saveState() {
+    // What was saved last time stays until it has been restored
+    if (saved && !loaded) { return; }
     clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => vscode.setState({ ...tree.state, query: search.value, filter: filtering, view, table: table.pointer, sort: table.sortState, graph: graph.state }), 200);
+    saveTimer = window.setTimeout(() => vscode.setState(viewState()), 200);
+}
+function viewState(): ViewState {
+    return { file, ...tree.state, query: search.value, filter: filtering, view, table: table.pointer ?? saved?.table, sort: table.sortState, graph: graph.state };
 }
 const tree = new Tree(treeEl, document.getElementById('rows')!, m => vscode.postMessage(m), saveState, {
     copy: (version, id, what) => vscode.postMessage({ type: 'copy', version, id, what }),
@@ -238,6 +246,8 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
     }
 });
 
+// Saved right away, so the viewer comes back after a restart even if it's hidden or closed before the file is read
+if (!saved) { vscode.setState(viewState()); }
 showStatus('Reading file…');
 vscode.postMessage({ type: 'ready' });
 if (saved?.filter) { setFiltering(true); }
