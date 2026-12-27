@@ -2,18 +2,25 @@
 
 ## [0.2.0]
 
-- Compare two JSON files by what they say, not how they're written: key order, formatting, comments and number spelling don't count, and array items are matched by their id. Start from two files in the Explorer, a diff editor (so Git changes too), or the Command Palette.
-- Edit values in place: double-click a value or press F2 in the tree, table or graph. Undo, redo and save work from the viewer.
+- Compare two JSON files by what they say, not how they're written: key order, formatting, comments and number spelling don't count, and array items are matched by their id. Start from two files in the Explorer, any diff (including Git changes), or the Command Palette.
+- Edit values in place: double-click a value in the tree, table or graph, or press F2 in the tree. Undo, redo and save work from the viewer.
 - Search by path: `orders[*].total`, `..total` at any depth, or a path or JSON Pointer you copied.
 - Show only matches: a button in the search box hides everything in the tree that doesn't lead to a match.
-- Closed objects and arrays preview what's inside.
-- The parents of the rows on screen stay pinned at the top, and the selected row's path is shown below the tree.
-- Viewers reopen when VS Code reloads or restarts, with the same rows, search and view.
-- Cleaner look: an icon in the editor title instead of a text button, icons for row actions, indent guides, keys without quotes, and numbers lined up in tables.
+- Viewers reopen when VS Code restarts or reloads, with the same rows, search and view.
+- A clearer, tidier look:
+  - An icon in the editor title instead of a wide text button.
+  - Closed objects and arrays preview what's inside.
+  - The selected row's path is shown below the tree; click a part to go there, or copy it.
+  - Parents stay pinned at the top while you scroll.
+  - Indent guides.
+  - Icons for row actions and the toolbar.
+  - Keys without quotes, unless they need them.
+  - Numbers lined up on the right in tables.
 - Arrays with a single row are listed in the table view. Thanks to [@ethereald](https://github.com/ethereald).
 - Fixed: the scroll position, selected row and table sort were lost when you switched tabs.
 - Fixed: rows jumped while you typed in the editor.
-- Fixed: Ctrl+A in the search box also selected the text in the editor.
+- Fixed: Ctrl+A in the search box also selected the text in the editor on newer versions of VS Code.
+- Fixed: the dark high contrast theme didn't show which of Tree, Table and Graph was selected.
 
 ## [0.1.0]
 
