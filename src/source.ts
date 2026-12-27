@@ -6,6 +6,8 @@ import { ScanOptions } from './index/scanner';
 
 // Files changed on disk are re-read after this long
 export const DISK_CHANGE_MS = 500;
+// A file that's gone is looked for again this often, in case the watcher missed it coming back
+export const MISSING_MS = 2000;
 // Time a chunk of work may take before yielding to the extension host
 const SLICE_MS = 8;
 

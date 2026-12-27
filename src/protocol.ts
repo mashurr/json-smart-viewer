@@ -4,6 +4,9 @@
 /** `Error`: a JSON Lines line that isn't valid JSON (its message is the row's text) */
 export const enum Kind { Object, Array, String, Number, True, False, Null, Error }
 
+/** How a value differs between two files */
+export const enum Change { None, Changed, Added, Removed, Moved }
+
 /** One tree row: a value plus the key or index it sits under */
 export interface Row {
     /** Node id, valid for the document version it came with */
@@ -21,6 +24,15 @@ export interface Row {
     preview?: Pick<Row, 'key' | 'kind' | 'text' | 'truncated' | 'size'>[];
     /** A string whose text looks like a JSON object or array: it can be opened */
     json?: boolean;
+    // In a comparison:
+    /** How this row differs; None for objects and arrays with differences inside */
+    change?: Change;
+    /** The value it had before */
+    was?: Row;
+    /** `text` starts somewhere inside the string */
+    cutBefore?: boolean;
+    /** Shown after the value, e.g. which item this is */
+    note?: string;
 }
 
 /** One step of a path: the key (or array index) and the child's position in its parent */
@@ -108,6 +120,14 @@ export type HostMessage =
     | { type: 'toast'; text: string }
     /** The JSON inside a string, opened: its root row, or why it couldn't be read */
     | { type: 'decoded'; version: number; id: number; root?: Row; error?: string }
+    /** What changed between two files: every row's node, depth and change, in display order */
+    | {
+        type: 'comparison'; version: number; left: string; right: string; files: [string, string];
+        counts: { changed: number; added: number; removed: number; moved: number }; capped: boolean;
+        ids: Int32Array; depths: Int32Array; changes: Uint8Array;
+    }
+    /** Shown while comparing, or when a file can't be; `stale`: the last comparison stays on screen */
+    | { type: 'compareStatus'; text: string; error?: boolean; stale?: boolean }
     /** Tables found in the document, biggest first */
     | { type: 'tables'; version: number; tables: TableInfo[] }
     /** The table to show, with its columns (`more`: columns left out) */
@@ -139,6 +159,8 @@ export type ViewMessage =
     | { type: 'save' }
     | { type: 'undo' }
     | { type: 'redo' }
+    /** Compare the other way around */
+    | { type: 'swap' }
     /** Open a link from the file in the browser (http and https only) */
     | { type: 'openUrl'; url: string }
     /** Open the JSON inside a string */

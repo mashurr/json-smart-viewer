@@ -7,7 +7,7 @@ import { EditLog } from './editLog';
 import { Build, buildIndex } from './index/build';
 import { JsonIndex } from './index/query';
 import { ScanOptions, isScanError } from './index/scanner';
-import { DISK_CHANGE_MS, Lines, isShown, lineColumn, modeOf, readFile, watchFile } from './source';
+import { DISK_CHANGE_MS, Lines, MISSING_MS, isShown, lineColumn, modeOf, readFile, watchFile } from './source';
 import { Searcher } from './search';
 import { Filter, buildFilter, filteredRows } from './filter';
 import { accessorPath, formatJson, jsonPointer } from './copy';
@@ -22,8 +22,6 @@ const QUIET_MS = 300;
 const PROBLEM_DELAY_MS = 1500;
 // Wait for the cursor to settle before revealing it in the viewer
 const CURSOR_MS = 100;
-// A file that's gone is looked for again this often, in case the watcher missed it coming back
-const MISSING_MS = 2000;
 // A selection event this soon after the viewer selected the same range is the viewer's own
 const OWN_SELECTION_MS = 5000;
 // The cursor moving on its own this soon after the viewer changed a value isn't the user's doing

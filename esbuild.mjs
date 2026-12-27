@@ -24,8 +24,8 @@ const contexts = await Promise.all([
     // Webview code runs in the panel's browser frame
     esbuild.context({
         ...shared,
-        entryPoints: ['webview/main.ts'],
-        outfile: 'out/webview.js',
+        entryPoints: { webview: 'webview/main.ts', compare: 'webview/compare.ts' },
+        outdir: 'out',
         platform: 'browser',
         format: 'iife',
         target: 'es2022',

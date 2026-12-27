@@ -12,8 +12,8 @@ export interface Build {
     cancel(): void;
 }
 
-/** `bytes`, when given, is the file `text` was decoded from; the worker gets it instead of a copy of the text */
-export function buildIndex(extensionPath: string, text: string, mode: ScanOptions, onProgress: (offset: number) => void, bytes?: Uint8Array): Build {
+/** `prints` asks for fingerprints as well; small files, which aren't built in a worker, come back without. `bytes`, when given, is the file `text` was decoded from; the worker gets it instead of a copy of the text */
+export function buildIndex(extensionPath: string, text: string, mode: ScanOptions, onProgress: (offset: number) => void, bytes?: Uint8Array, prints = false): Build {
     const { jsonc, lines } = mode;
     if (text.length < IN_PROCESS_CHARS) {
         let cancelled = false;
@@ -34,9 +34,9 @@ export function buildIndex(extensionPath: string, text: string, mode: ScanOption
     if (bytes) {
         // Hand over our own copy: VS Code's buffer may still be in use, and copying bytes is much cheaper than copying the text
         const own = bytes.slice();
-        worker.postMessage({ bytes: own, jsonc, lines }, [own.buffer]);
+        worker.postMessage({ bytes: own, jsonc, lines, prints }, [own.buffer]);
     } else {
-        worker.postMessage({ text, jsonc, lines });
+        worker.postMessage({ text, jsonc, lines, prints });
     }
     return { result, cancel: () => { void worker.terminate(); } };
 }
