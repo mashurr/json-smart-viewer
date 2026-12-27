@@ -39,7 +39,11 @@
     "commands": [
       {
         "command": "json-smart-viewer.show",
-        "title": "JSON Smart View"
+        "title": "JSON Smart View",
+        "icon": {
+          "light": "media/view-light.svg",
+          "dark": "media/view-dark.svg"
+        }
       },
       {
         "command": "json-smart-viewer.showSelection",
