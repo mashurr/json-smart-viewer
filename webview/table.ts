@@ -66,7 +66,7 @@ export class TableView {
     }
 
     get pointer(): string | undefined { return this.info?.pointer; }
-    get sortState(): TableSort | null { return this.sort; }
+    get sortState(): TableSort | null { return this.savedSort ?? this.sort; }
     get shown(): boolean { return !!this.info; }
 
     setTables(version: number, tables: TableInfo[]) {
@@ -89,10 +89,11 @@ export class TableView {
         this.info = info;
         if (!same) {
             this.widths = columns.map(c => c.special === 'key' ? 200 : DEFAULT_WIDTH);
-            this.sort = null;
+            this.sort = this.savedSort && this.savedSort.column < columns.length ? this.savedSort : null;
             this.active = -1;
             this.scroller.scrollTop = 0;
         }
+        this.savedSort = null;
         this.columns = columns;
         this.pages.clear();
         this.requested.clear();
@@ -108,7 +109,9 @@ export class TableView {
         this.actions.onStateChange();
     }
 
-    restoreSort(sort: TableSort | null) { this.sort = sort; }
+    /** The sort to open the next table with, after the page reloads */
+    restoreSort(sort: TableSort | null) { this.savedSort = sort; }
+    private savedSort: TableSort | null = null;
 
     setStatus(text: string) { this.bar.note.textContent = text; }
 
