@@ -6,7 +6,8 @@ import { HostMessage, Kind, PAGE, Page, PathStep, TableColumn, TableInfo, TableS
 import { EditLog } from './editLog';
 import { Build, buildIndex } from './index/build';
 import { JsonIndex } from './index/query';
-import { isScanError } from './index/scanner';
+import { ScanOptions, isScanError } from './index/scanner';
+import { DISK_CHANGE_MS, Lines, isShown, lineColumn, modeOf, readFile, watchFile } from './source';
 import { Searcher } from './search';
 import { Filter, buildFilter, filteredRows } from './filter';
 import { accessorPath, formatJson, jsonPointer } from './copy';
@@ -21,8 +22,6 @@ const QUIET_MS = 300;
 const PROBLEM_DELAY_MS = 1500;
 // Wait for the cursor to settle before revealing it in the viewer
 const CURSOR_MS = 100;
-// Files changed on disk are re-read after this long
-const DISK_CHANGE_MS = 500;
 // A file that's gone is looked for again this often, in case the watcher missed it coming back
 const MISSING_MS = 2000;
 // A selection event this soon after the viewer selected the same range is the viewer's own
@@ -97,7 +96,7 @@ export class ViewerPanel {
     private viewReady = false;
     private edits = new EditLog();
     private watcher: vscode.FileSystemWatcher | undefined;
-    private lineStarts: Int32Array | undefined;
+    private lines: Lines | undefined;
     private ownSelection: { selection: vscode.Selection; at: number } | undefined;
     private readonly searcher = new Searcher();
     /** JSON decoded from strings: each has its own index, with ids numbered after the main index's */
@@ -178,11 +177,7 @@ export class ViewerPanel {
     }
 
     private watchDisk() {
-        const dir = vscode.Uri.joinPath(this.uri, '..');
-        this.watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, this.fileName));
-        const changed = () => this.scheduleRebuild(DISK_CHANGE_MS);
-        this.watcher.onDidChange(changed);
-        this.watcher.onDidCreate(changed);
+        this.watcher = watchFile(this.uri, () => this.scheduleRebuild(DISK_CHANGE_MS));
     }
 
     private edited(changes: readonly vscode.TextDocumentContentChangeEvent[]) {
@@ -200,21 +195,15 @@ export class ViewerPanel {
         this.rebuildTimer = setTimeout(() => void this.rebuild(), ms);
     }
 
-    /** JSONC allows comments and trailing commas; JSON Lines reads one value per line */
-    private mode(): { jsonc?: boolean; lines?: boolean } {
+    private mode(): ScanOptions {
         if (this.snapshot) { return this.snapshot.lines ? { lines: true } : { jsonc: true }; }
-        const lang = this.document?.languageId, ext = path.posix.extname(this.uri.path).toLowerCase();
-        if (lang === 'jsonl' || ext === '.jsonl' || ext === '.ndjson') { return { lines: true }; }
-        return { jsonc: lang === 'jsonc' || ext === '.jsonc' };
+        return modeOf(this.uri, this.document?.languageId);
     }
 
     private async readText(): Promise<{ text: string; version: number; bytes?: Uint8Array }> {
         if (this.snapshot) { return { text: this.snapshot.text, version: 1 }; }
         if (this.document) { return { text: this.document.getText(), version: this.document.version }; }
-        const bytes = await vscode.workspace.fs.readFile(this.uri);
-        // Same decoding as the editor: UTF-8 without the byte order mark. Decoded in one go: pieces decoded
-        // separately come back as two-byte strings, doubling the memory the text takes.
-        return { text: new TextDecoder('utf-8', { ignoreBOM: false }).decode(bytes), version: Date.now(), bytes };
+        return { ...await readFile(this.uri), version: Date.now() };
     }
 
     private async rebuild() {
@@ -263,7 +252,7 @@ export class ViewerPanel {
             clearTimeout(this.problemTimer);
             this.problemTimer = undefined;
             this.problemShown = false;
-            this.lineStarts = undefined;
+            this.lines = undefined;
             this.index = new JsonIndex(text, result, version);
             this.subs = [];
             this.nextBase = result.count;
@@ -390,16 +379,10 @@ export class ViewerPanel {
                 break;
             case 'select': {
                 clearTimeout(this.openTimer);
-                if (this.isVisible()) { this.select(m); } else { this.openTimer = setTimeout(() => this.select(m), DOUBLE_CLICK_MS); }
+                if (isShown(this.uri)) { this.select(m); } else { this.openTimer = setTimeout(() => this.select(m), DOUBLE_CLICK_MS); }
                 break;
             }
         }
-    }
-
-    /** Whether the file (or the file selected text came from) has an editor on screen */
-    private isVisible(): boolean {
-        const uri = this.uri.toString();
-        return vscode.window.visibleTextEditors.some(e => e.document.uri.toString() === uri) || vscode.window.tabGroups.all.some(g => g.activeTab?.input instanceof vscode.TabInputText && g.activeTab.input.uri.toString() === uri);
     }
 
     /** Selects a node's text in the file */
@@ -439,30 +422,13 @@ export class ViewerPanel {
             return;
         }
         // Not shared with extensions: open the file at a range computed from our own copy of the text
-        const range = new vscode.Range(this.position(start), this.position(end));
+        const lines = this.lines ??= new Lines(this.index!.text), range = new vscode.Range(lines.position(start), lines.position(end));
         await vscode.commands.executeCommand('vscode.open', this.uri, { viewColumn: this.otherColumn(), preserveFocus: true, selection: range });
     }
 
     private otherColumn(): vscode.ViewColumn {
         if (this.sourceColumn && this.sourceColumn !== this.panel.viewColumn) { return this.sourceColumn; }
         return this.panel.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
-    }
-
-    /** Editor position of an offset in the indexed text, with line starts found once and reused */
-    private position(offset: number): vscode.Position {
-        const text = this.index!.text;
-        if (!this.lineStarts) {
-            const starts: number[] = [text.charCodeAt(0) === 0xfeff ? 1 : 0];
-            for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) { starts.push(i + 1); }
-            this.lineStarts = Int32Array.from(starts);
-        }
-        const s = this.lineStarts;
-        let lo = 0, hi = s.length - 1;
-        while (lo < hi) {
-            const mid = (lo + hi + 1) >> 1;
-            if (s[mid] <= offset) { lo = mid; } else { hi = mid - 1; }
-        }
-        return new vscode.Position(lo, offset - s[lo]);
     }
 
     private revealCursor(position: vscode.Position) {
@@ -760,14 +726,4 @@ export class ViewerPanel {
         this.watcher?.dispose();
         this.disposables.forEach(d => d.dispose());
     }
-}
-
-/** 1-based line and column of an offset, counting a BOM as nothing and CRLF as one line break */
-export function lineColumn(text: string, offset: number): { line: number; column: number } {
-    let line = 1, lineStart = text.charCodeAt(0) === 0xfeff ? 1 : 0;
-    for (let i = text.indexOf('\n', lineStart); i >= 0 && i < offset; i = text.indexOf('\n', i + 1)) {
-        line++;
-        lineStart = i + 1;
-    }
-    return { line, column: offset - lineStart + 1 };
 }
