@@ -9,6 +9,9 @@ import { decorate } from './previews';
 export const ROW_HEIGHT = 22;
 const OVERSCAN = 12;
 const INDENT = 16;
+// Most parents pinned at the top, and the most of the view they may cover
+const MAX_PINNED = 7;
+const MAX_PINNED_SHARE = 0.4;
 // Expand all stops once about this many rows show
 const EXPAND_LIMIT = 10000;
 // How long a changed row stays highlighted after a rebuild
@@ -50,11 +53,16 @@ type Task =
 
 export interface TreeState { expanded: string[]; scrollTop: number; active: number }
 
+/** One part of the active row's path, for the path bar */
+export interface PathPart { text: string; index: number }
+
 export type CopyWhat = 'path' | 'pointer' | 'value';
 export interface TreeActions {
     copy(version: number, id: number, what: CopyWhat): void;
     /** Opens the row menu at a point (right-click or the keyboard) */
     menu(x: number, y: number, version: number, id: number): void;
+    /** The active row or its path changed */
+    path(parts: PathPart[]): void;
 }
 
 export class Tree {
@@ -68,6 +76,8 @@ export class Tree {
     private parents = new Int32Array();
     private active = 0;
     private frame = 0;
+    /** Holds the parents of the topmost row once they've scrolled away */
+    private readonly pinned = document.createElement('div');
 
     constructor(
         private readonly scroller: HTMLElement,
@@ -76,6 +86,9 @@ export class Tree {
         private readonly onStateChange: () => void,
         private readonly actions: TreeActions,
     ) {
+        this.pinned.className = 'pinned';
+        this.pinned.setAttribute('aria-hidden', 'true');
+        scroller.prepend(this.pinned);
         scroller.addEventListener('contextmenu', e => {
             const rowEl = (e.target as HTMLElement).closest<HTMLElement>('.row');
             const item = rowEl && this.items[Number(rowEl.dataset.i)];
@@ -324,6 +337,7 @@ export class Tree {
         this.active = index;
         const y = index * ROW_HEIGHT, s = this.scroller;
         if (y < s.scrollTop || y + ROW_HEIGHT > s.scrollTop + s.clientHeight) { s.scrollTop = y - s.clientHeight / 3; }
+        this.ensureVisible(index);
         this.paint();
         this.onStateChange();
     }
@@ -498,6 +512,8 @@ export class Tree {
         }
         this.canvas.replaceChildren(frag);
         this.scroller.setAttribute('aria-activedescendant', `row-${this.active}`);
+        this.paintPinned();
+        this.reportPath();
     }
 
     /** The item at an index; a filtered row is filled in once its page is here, and asked for until then */
@@ -512,6 +528,70 @@ export class Tree {
             this.send({ type: 'filteredRows', version: this.version, start, count: PAGE });
         }
         return item;
+    }
+
+    /** Indexes of the rows to pin at the current scroll position */
+    private pinnedRows(): number[] {
+        const top = Math.floor(this.scroller.scrollTop / ROW_HEIGHT), out: number[] = [];
+        const most = Math.min(MAX_PINNED, Math.floor(this.scroller.clientHeight * MAX_PINNED_SHARE / ROW_HEIGHT));
+        // Each pinned row covers one more row, so the next parent is that of the first row still showing
+        for (let n = 0; n < most && top + n < this.items.length; n++) {
+            const parent = this.around(top + n)[n];
+            if (parent === undefined) { break; }
+            out.push(parent);
+        }
+        return out;
+    }
+
+    private paintPinned() {
+        const rows = this.pinnedRows().map((parent, n) => {
+            const el = this.renderItem(this.loaded(parent), parent);
+            el.removeAttribute('id');
+            el.style.top = `${n * ROW_HEIGHT}px`;
+            el.style.left = `${-this.scroller.scrollLeft}px`;
+            return el;
+        });
+        this.pinned.style.setProperty('--rows', String(rows.length));
+        this.pinned.replaceChildren(...rows);
+    }
+
+    /** Indexes of a row's parents, outermost first */
+    private around(index: number): number[] {
+        const out: number[] = [];
+        for (let i = this.parents[index] ?? -1; i >= 0; i = this.parents[i]) { out.push(i); }
+        return out.reverse();
+    }
+
+    private shownPath = '';
+    private reportPath() {
+        const parts: PathPart[] = [];
+        for (const index of this.items.length ? [...this.around(this.active), this.active] : []) {
+            const item = this.loaded(index);
+            // Groups of 100 aren't part of a path
+            if (item.t === 'node' && item.row.key !== undefined) { parts.push({ text: keyText(item.row.key), index }); }
+            else if (item.t === 'filtered') { parts.push({ text: '…', index }); }
+        }
+        const key = JSON.stringify(parts);
+        if (key === this.shownPath) { return; }
+        this.shownPath = key;
+        this.actions.path(parts);
+    }
+
+    copyActive(what: CopyWhat) {
+        // For a group of 100, the list it belongs to
+        for (let i = this.active; i >= 0; i = this.parents[i] ?? -1) {
+            const item = this.items[i];
+            if (item?.t === 'node') { this.actions.copy(this.version, item.row.id, what); return; }
+        }
+    }
+
+    /** Goes to a row by its index, e.g. from the path bar */
+    goTo(index: number) {
+        this.active = index;
+        this.ensureVisible(index);
+        this.paint();
+        this.onStateChange();
+        this.scroller.focus({ preventScroll: true });
     }
 
     private renderItem(item: Item, index: number): HTMLElement {
@@ -664,6 +744,7 @@ export class Tree {
         const rowEl = (e.target as HTMLElement).closest<HTMLElement>('.row');
         if (!rowEl) { return; }
         const i = Number(rowEl.dataset.i);
+        if (rowEl.closest('.pinned')) { this.goTo(i); return; }
         const act = (e.target as HTMLElement).closest<HTMLElement>('button[data-act]')?.dataset.act as CopyWhat | undefined;
         const clicked = this.items[i];
         if (act && clicked?.t === 'node') {
@@ -729,6 +810,12 @@ export class Tree {
         const y = i * ROW_HEIGHT, s = this.scroller;
         if (y < s.scrollTop) { s.scrollTop = y; }
         else if (y + ROW_HEIGHT > s.scrollTop + s.clientHeight) { s.scrollTop = y + ROW_HEIGHT - s.clientHeight; }
+        // Move out from under pinned rows; what's pinned changes with the position, so look again after each step
+        for (let n = 0; n <= MAX_PINNED; n++) {
+            const free = y - this.pinnedRows().length * ROW_HEIGHT;
+            if (free >= s.scrollTop || s.scrollTop <= 0) { break; }
+            s.scrollTop = free;
+        }
     }
 }
 
