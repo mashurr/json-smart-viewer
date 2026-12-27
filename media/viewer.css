@@ -98,6 +98,13 @@ button.icon[aria-pressed="true"] {
     line-height: 22px;
     cursor: default;
 }
+/* Indent guides: one line per level, under the parents' arrows; the active one stands out */
+.row::before, .row.in-active::after { content: ''; position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.row::before {
+    left: 13px; width: calc(var(--depth) * 16px);
+    background: repeating-linear-gradient(to right, var(--vscode-editorIndentGuide-background1, var(--vscode-tree-inactiveIndentGuidesStroke)) 0 1px, transparent 1px 16px);
+}
+.row.in-active::after { left: calc(13px + var(--active-depth) * 16px); width: 1px; background: var(--vscode-editorIndentGuide-activeBackground1, var(--vscode-tree-indentGuidesStroke)); }
 .row:hover { background: var(--vscode-list-hoverBackground); }
 .row.active { background: var(--vscode-list-inactiveSelectionBackground); }
 .tree:focus .row.active {
@@ -133,6 +140,9 @@ button.icon[aria-pressed="true"] {
     background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
 }
 .value { overflow: hidden; text-overflow: ellipsis; }
+/* Fills what's left of the row and never makes it wider */
+.preview { flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
+.preview .value { opacity: 0.85; font-weight: normal; }
 
 /* View switcher */
 .views { display: inline-flex; border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); border-radius: 2px; overflow: hidden; }
@@ -160,6 +170,7 @@ button.icon[aria-pressed="true"] {
 .tbody { position: absolute; top: 0; left: 0; }
 .th, .td { position: absolute; top: 0; height: 100%; padding: 0 8px; overflow: hidden; white-space: pre; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
 .th { font-family: var(--vscode-font-family, sans-serif); font-weight: 600; cursor: pointer; user-select: none; }
+.th.numeric, .td.numeric { justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .th:hover { background: var(--vscode-list-hoverBackground); }
 .th .label { overflow: hidden; text-overflow: ellipsis; }
 .th .label.special { font-style: italic; }
@@ -274,12 +285,12 @@ button.icon[aria-pressed="true"] {
 }
 
 /* Search matches, in the editor's find colors. High contrast themes use borders instead of backgrounds. */
-.row.match .key, .row.match .value, .card-row.match .key, .card-row.match .value, .td.match {
+.row.match > .key, .row.match > .value, .card-row.match > .key, .card-row.match > .value, .td.match {
     background: var(--vscode-editor-findMatchHighlightBackground);
     outline: 1px dotted var(--vscode-editor-findMatchHighlightBorder, transparent);
     outline-offset: -1px;
 }
-.row.current-match .key, .row.current-match .value, .card-row.current-match .key, .card-row.current-match .value, .td.current-match {
+.row.current-match > .key, .row.current-match > .value, .card-row.current-match > .key, .card-row.current-match > .value, .td.current-match {
     background: var(--vscode-editor-findMatchBackground);
     outline: 2px solid var(--vscode-editor-findMatchBorder, transparent);
     outline-offset: -2px;

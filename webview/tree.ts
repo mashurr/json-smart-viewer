@@ -64,6 +64,8 @@ export class Tree {
     private readonly requested = new Set<string>();
     private expanded = new Set<string>();
     private items: Item[] = [];
+    /** Index of each item's parent row, or -1 */
+    private parents = new Int32Array();
     private active = 0;
     private frame = 0;
 
@@ -357,10 +359,17 @@ export class Tree {
         if (!root) { this.items = out; return; }
         if (!isContainer(root)) {
             this.items = [{ t: 'node', row: root, pointer: '', depth: 0, pos: 1, setSize: 1 }];
+            this.parents = Int32Array.of(-1);
             return;
         }
         if (this.filter) { this.flattenFilter(this.filter, out); } else { this.walk([{ t: 'range', parent: root, pointer: '', depth: 0, start: 0, end: root.size ?? 0 }], out); }
         this.items = out;
+        // The last row seen at each depth is the parent of the deeper rows after it
+        const lastAt: number[] = [];
+        this.parents = Int32Array.from(out, (item, i) => {
+            lastAt[item.depth] = i;
+            return item.depth ? lastAt[item.depth - 1] : -1;
+        });
     }
 
     /** The filtered tree: rows that lead to matches, without what's inside closed ones */
@@ -460,12 +469,33 @@ export class Tree {
         this.frame = requestAnimationFrame(() => { this.paint(); this.onStateChange(); });
     }
 
+    /** The rows inside the active row if it's open, or beside it if not: their indent guide stands out */
+    private activeBlock(first: number, last: number): { from: number; to: number; depth: number } | undefined {
+        const active = this.items[this.active];
+        const parent = active && this.isOpen(active) ? this.active : this.parents[this.active] ?? -1;
+        if (parent < 0) { return undefined; }
+        const depth = this.items[parent].depth;
+        // Only the rows on screen matter
+        let to = Math.max(parent + 1, first);
+        for (let i = parent + 1; i < first; i++) { if (this.items[i].depth <= depth) { return undefined; } }
+        while (to < last && this.items[to].depth > depth) { to++; }
+        return { from: parent + 1, to, depth };
+    }
+
     private paint() {
         const top = this.scroller.scrollTop, height = this.scroller.clientHeight;
         const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN);
         const last = Math.min(this.items.length, Math.ceil((top + height) / ROW_HEIGHT) + OVERSCAN);
         const frag = document.createDocumentFragment();
-        for (let i = first; i < last; i++) { frag.append(this.renderItem(this.loaded(i), i)); }
+        const block = this.activeBlock(first, last);
+        for (let i = first; i < last; i++) {
+            const el = this.renderItem(this.loaded(i), i);
+            if (block && i >= block.from && i < block.to) {
+                el.classList.add('in-active');
+                el.style.setProperty('--active-depth', String(block.depth));
+            }
+            frag.append(el);
+        }
         this.canvas.replaceChildren(frag);
         this.scroller.setAttribute('aria-activedescendant', `row-${this.active}`);
     }
@@ -491,6 +521,7 @@ export class Tree {
         el.dataset.i = String(index);
         el.style.top = `${index * ROW_HEIGHT}px`;
         el.style.paddingLeft = `${8 + item.depth * INDENT}px`;
+        el.style.setProperty('--depth', String(item.depth));
         el.setAttribute('role', 'treeitem');
         el.setAttribute('aria-level', String(item.depth + 1));
         if (index === this.active) { el.classList.add('active'); el.setAttribute('aria-selected', 'true'); }
@@ -525,9 +556,9 @@ export class Tree {
             twist.classList.add('leaf');
         }
         if (row.key !== undefined) {
-            el.append(span('key', typeof row.key === 'number' ? String(row.key) : JSON.stringify(row.key)), span('punct', ':'));
+            el.append(span('key', keyText(row.key)), span('punct', ':'));
         }
-        const value = valueElement(row);
+        const value = open === false && row.preview ? previewElement(row) : valueElement(row);
         el.append(value, ...decorate(value, row, row.key));
         if (isJsonString(row) && this.decoded.get(row.id) !== null) {
             const inner = this.decoded.get(row.id);
@@ -701,11 +732,38 @@ export class Tree {
     }
 }
 
+/** Keys as they are, quoted only when that's needed to read them right (empty, spaces at the ends, escapes, or like an index) */
+export function keyText(key: string | number): string {
+    return typeof key === 'number' ? String(key) : key === '' || /^\d+$|^\s|\s$|["\\\u0000-\u001f]/.test(key) ? JSON.stringify(key) : key;
+}
+
 export function span(cls: string, text: string): HTMLSpanElement {
     const s = document.createElement('span');
     s.className = cls;
     s.textContent = text;
     return s;
+}
+
+/** A closed object or array as its first children, e.g. `{ id: 7, name: "Ada", … }` */
+function previewElement(row: Row): HTMLElement {
+    const el = span('preview', ''), arr = row.kind === Kind.Array, size = row.size!, preview = row.preview!;
+    el.title = count(row);
+    el.append(arr ? '[ ' : '{ ');
+    preview.forEach((child, i) => {
+        if (i) { el.append(', '); }
+        if (child.key !== undefined) { el.append(`${keyText(child.key)}: `); }
+        el.append(child.size ? (child.kind === Kind.Array ? '[…]' : '{…}') : valueElement(child));
+    });
+    el.append(size > preview.length ? ', … ' : ' ', arr ? ']' : '}');
+    // A long list's length matters more than its first few values
+    if (arr && size > preview.length) { el.append(`  ${count(row)}`); }
+    return el;
+}
+
+/** e.g. "3 keys" or "1 item" */
+function count(row: Pick<Row, 'kind' | 'size'>): string {
+    const n = row.size ?? 0;
+    return `${n.toLocaleString()} ${row.kind === Kind.Array ? 'item' : 'key'}${n === 1 ? '' : 's'}`;
 }
 
 export function valueElement(row: Pick<Row, 'kind' | 'text' | 'truncated' | 'size'>): HTMLElement {
@@ -714,7 +772,7 @@ export function valueElement(row: Pick<Row, 'kind' | 'text' | 'truncated' | 'siz
         case Kind.Array: {
             const arr = row.kind === Kind.Array, n = row.size ?? 0;
             if (!n) { return span('punct', arr ? '[]' : '{}'); }
-            return span('meta', arr ? `[ ${n.toLocaleString()} item${n === 1 ? '' : 's'} ]` : `{ ${n.toLocaleString()} key${n === 1 ? '' : 's'} }`);
+            return span('meta', arr ? `[ ${count(row)} ]` : `{ ${count(row)} }`);
         }
         case Kind.String:
             return span('value str', JSON.stringify(row.text ?? '').slice(0, row.truncated ? -1 : undefined) + (row.truncated ? '…"' : ''));

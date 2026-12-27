@@ -53,7 +53,7 @@ export async function buildFilter(ix: JsonIndex, matches: readonly number[], isC
 export function filteredRows(ix: JsonIndex, { ids, indexes }: Filter, start: number, count: number): Row[] {
     const out: Row[] = [];
     for (let i = Math.max(0, start); i < Math.min(ids.length, start + count); i++) {
-        out.push(ix.row(ids[i], ix.data.key[ids[i]] < 0 ? indexes[i] : ix.keyOf(ids[i])));
+        out.push(ix.rowWithPreview(ids[i], ix.data.key[ids[i]] < 0 ? indexes[i] : ix.keyOf(ids[i])));
     }
     return out;
 }

@@ -17,6 +17,8 @@ export interface Row {
     truncated?: boolean;
     /** Number of children, for objects and arrays */
     size?: number;
+    /** The first few children, to show while an object or array is closed */
+    preview?: Pick<Row, 'key' | 'kind' | 'text' | 'truncated' | 'size'>[];
     /** A string whose text looks like a JSON object or array: it can be opened */
     json?: boolean;
 }
@@ -43,6 +45,8 @@ export interface TableColumn {
     key?: string;
     /** 'key': the map key; 'value': a row that isn't an object */
     special?: 'key' | 'value';
+    /** Holds only numbers (and nulls), going by the first rows */
+    numeric?: boolean;
 }
 export type TableCell = Omit<Row, 'key'>;
 export interface TableRow {

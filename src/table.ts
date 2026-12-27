@@ -86,15 +86,19 @@ export function nodeByPointer(ix: JsonIndex, pointer: string): number {
 
 /** Columns from the keys of the first rows, in the order they first appear */
 export function tableColumns(ix: JsonIndex, id: number, shape: Shape): { columns: TableColumn[]; more: number } {
-    const keys = new Map<string, true>();
+    // Each key, and whether its values so far are numbers (undefined until one that isn't null)
+    const keys = new Map<string, boolean | undefined>();
     let other = false;
     const n = Math.min(ix.size(id), COLUMN_SAMPLE);
     for (let i = 0; i < n; i++) {
         const row = ix.child(id, i);
         if (ix.kind(row) !== Kind.Object) { other = true; continue; }
-        for (let j = 0; j < ix.size(row); j++) { keys.set(ix.keyOf(ix.child(row, j)), true); }
+        for (let j = 0; j < ix.size(row); j++) {
+            const c = ix.child(row, j), key = ix.keyOf(c), kind = ix.kind(c), numbers = keys.get(key);
+            keys.set(key, kind === Kind.Null ? numbers : kind === Kind.Number && numbers !== false);
+        }
     }
-    const all: TableColumn[] = [...keys.keys()].map(key => ({ label: key, key }));
+    const all: TableColumn[] = [...keys].map(([key, numeric]) => numeric ? { label: key, key, numeric } : { label: key, key });
     const columns = all.slice(0, MAX_COLUMNS);
     if (shape === 'map') { columns.unshift({ label: 'key', special: 'key' }); }
     if (shape === 'mixed' && other) { columns.push({ label: 'value', special: 'value' }); }

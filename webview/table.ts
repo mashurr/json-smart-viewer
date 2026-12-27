@@ -3,7 +3,7 @@
 
 import { Kind, PAGE, TableColumn, TableInfo, TableRow, TableSort, ViewMessage } from '../src/protocol';
 import { closeMenu } from './menu';
-import { decorate } from './previews';
+import { decorate, isTimeKey } from './previews';
 import { span, valueElement } from './tree';
 
 const ROW_HEIGHT = 22;
@@ -203,7 +203,7 @@ export class TableView {
         for (const { i, left } of cols) {
             const c = this.columns[i];
             const th = document.createElement('div');
-            th.className = 'th';
+            th.className = this.isNumeric(i) ? 'th numeric' : 'th';
             th.setAttribute('role', 'columnheader');
             th.dataset.col = String(i);
             th.style.left = `${left}px`;
@@ -237,7 +237,7 @@ export class TableView {
         if (!row) { return el; }
         for (const { i, left } of cols) {
             const td = document.createElement('div');
-            td.className = 'td';
+            td.className = this.isNumeric(i) ? 'td numeric' : 'td';
             td.setAttribute('role', 'cell');
             td.style.left = `${left}px`;
             td.style.width = `${this.widths[i]}px`;
@@ -255,6 +255,12 @@ export class TableView {
         }
         if (this.matches.has(row.id)) { index.classList.add(row.id === this.currentMatch ? 'current-match' : 'match'); }
         return el;
+    }
+
+    /** Numbers line up on the right, except timestamps: a date of varying length follows those */
+    private isNumeric(column: number): boolean {
+        const { numeric, key } = this.columns[column];
+        return !!numeric && !isTimeKey(key);
     }
 
     private rowAt(target: EventTarget | null): { r: number; row: TableRow } | undefined {
