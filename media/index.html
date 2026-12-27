@@ -18,15 +18,15 @@
             <button id="view-graph" role="tab" aria-selected="false" aria-controls="graph">Graph</button>
         </div>
         <div id="tree-tools" class="tools">
-            <button id="expand-all" class="icon" title="Expand all" aria-label="Expand all">&#8862;</button>
-            <button id="collapse-all" class="icon" title="Collapse all" aria-label="Collapse all">&#8863;</button>
+            <button id="expand-all" class="icon" title="Expand all" aria-label="Expand all" data-icon="expandAll"></button>
+            <button id="collapse-all" class="icon" title="Collapse all" aria-label="Collapse all" data-icon="collapseAll"></button>
         </div>
         <div class="search" role="search">
             <input id="search" type="text" placeholder="Search keys, values or a path" aria-label="Search keys, values or a path" title="Find by path: orders[*].total, or ..total at any depth" spellcheck="false" autocomplete="off">
             <span id="count" class="count" aria-live="polite"></span>
-            <button id="only-matches" class="icon" aria-pressed="false" title="Show only matches" aria-label="Show only matches"><span class="funnel"></span></button>
-            <button id="prev" class="icon" title="Previous match (Shift+Enter)" aria-label="Previous match">&#8593;</button>
-            <button id="next" class="icon" title="Next match (Enter)" aria-label="Next match">&#8595;</button>
+            <button id="only-matches" class="icon" aria-pressed="false" title="Show only matches" aria-label="Show only matches" data-icon="filter"></button>
+            <button id="prev" class="icon" title="Previous match (Shift+Enter)" aria-label="Previous match" data-icon="up"></button>
+            <button id="next" class="icon" title="Next match (Enter)" aria-label="Next match" data-icon="down"></button>
         </div>
     </div>
     <div id="status" class="status" role="status" aria-live="polite"></div>

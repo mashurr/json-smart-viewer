@@ -2,6 +2,7 @@
 // from the extension a page at a time when their parent is opened.
 
 import { Kind, PAGE, Page, PathStep, Row, ViewMessage, groupSize } from '../src/protocol';
+import { icon } from './icons';
 import { closeMenu } from './menu';
 import { decorate } from './previews';
 
@@ -535,11 +536,13 @@ export class Tree {
         // Shown on hover and on the active row
         const acts = document.createElement('span');
         acts.className = 'acts';
-        for (const [what, label] of [['path', 'Copy path'], ['value', 'Copy value']] as const) {
+        for (const [what, label, name] of [['path', 'Copy path', 'path'], ['value', 'Copy value', 'copy']] as const) {
             const b = document.createElement('button');
             b.dataset.act = what;
             b.tabIndex = -1;
-            b.textContent = label;
+            b.title = label;
+            b.setAttribute('aria-label', label);
+            b.append(icon(name));
             acts.append(b);
         }
         el.append(acts);

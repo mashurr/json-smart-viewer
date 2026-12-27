@@ -1,4 +1,5 @@
 import { HostMessage, TableSort, ViewMessage } from '../src/protocol';
+import { IconName, icon } from './icons';
 import { openMenu } from './menu';
 import { SearchBox } from './search';
 import { TableView } from './table';
@@ -26,6 +27,7 @@ interface VsCodeApi {
 declare function acquireVsCodeApi(): VsCodeApi;
 
 const vscode = acquireVsCodeApi();
+for (const b of document.querySelectorAll<HTMLElement>('[data-icon]')) { b.append(icon(b.dataset.icon as IconName)); }
 const status = document.getElementById('status')!;
 const treeEl = document.getElementById('tree')!;
 
